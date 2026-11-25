@@ -1172,7 +1172,8 @@ def run(
                         backend, journal, moments, name, check, notes=staying
                     )
                     rows = judged.judge(
-                        backend, journal, moments, before_answers, after_answers, name, check)
+                        backend, journal, moments, before_answers, after_answers, name, check,
+                        store=store)
                     back = judged.kept_back(learned_now(scale), rows, session)
                     if not back:
                         break
@@ -1192,7 +1193,7 @@ def run(
                 backend.scale_delta(baseline, trained, scale)
 
         def with_outcomes(rows, verdicts):
-            keys = ("outcome", "by", "served", "learned")
+            keys = (*judged.FIELDS, "served", "learned")
             return [r | ({k: verdicts[r["id"]][k] for k in keys if k in verdicts[r["id"]]}
                          if r["id"] in verdicts else {}) for r in rows]
 
@@ -1284,7 +1285,7 @@ def run(
             verdicts = judged_outcomes(scale)
             judged_rows = [
                 {"id": s["id"], "conversation": s["conversation"], **{
-                    k: verdicts[s["id"]][k] for k in ("outcome", "by", "served", "learned")
+                    k: verdicts[s["id"]][k] for k in (*judged.FIELDS, "served", "learned")
                     if k in verdicts[s["id"]]}}
                 for s in heldout if s["id"] in verdicts
             ]
