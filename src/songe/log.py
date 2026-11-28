@@ -642,8 +642,8 @@ class Store:
         text = str(text)[:300]
         try:
             with self.connect() as db:
-                if stage == "state":
-                    # A state seen again lately is the same line: refresh its
+                if stage in ("state", "download"):
+                    # A state (or download progress) seen again lately is the same line: refresh its
                     # time instead of writing it once more.
                     shape = re.sub(r"[\d.,]+", "#", text)
                     same = next(

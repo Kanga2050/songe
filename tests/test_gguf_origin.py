@@ -174,7 +174,10 @@ def test_by_default_nothing_contacts_the_hub_and_the_panel_offers_the_download(
     ref = ModelRef("llamacpp", "songe/Qwen3.8-27B-UD-Q4_K_M.gguf", "gguf", source, "qwen35")
     with pytest.raises(ValueError) as offered:
         trainable_base(ref, "torch", platform, runner=lambda *a, **k: 1 / 0)
-    assert str(offered.value).startswith("train from Qwen/Qwen3.8-27B · about 0 GB download")
+    # The offer says where the download comes from, not just "download".
+    assert str(offered.value).startswith(
+        "train from Qwen/Qwen3.8-27B · about 0 GB download from Hugging Face"
+    )
     assert str(offered.value).endswith("songe models Qwen3.8-27B-UD download")
     problem = wording.model_problem({"support": "unsupported", "reason": str(offered.value)})
     assert problem.startswith("Train from Qwen/Qwen3.8-27B")
@@ -226,12 +229,15 @@ async def test_the_scheduler_downloads_only_once_chosen_and_before_measuring(
     monkeypatch.setattr(
         origin, "original_weights", lambda path: origin.Origin("Qwen/Qwen3.8-27B", "rev", 10)
     )
-    monkeypatch.setattr(origin, "download", lambda o: downloads.append(o) or snapshot)
+    monkeypatch.setattr(
+        origin, "download", lambda o, progress=None: downloads.append(o) or snapshot
+    )
     monkeypatch.setattr(origin, "cache_dir", lambda: tmp_path)
     monkeypatch.setattr("shutil.disk_usage", lambda path: SimpleNamespace(free=2**40))
     chosen["download_original"] = True
     await Scheduler.fetch_original(owner)
-    assert len(downloads) == 1 and "downloading" in owner.reason
+    assert len(downloads) == 1
+    assert owner.reason.startswith("Downloaded Qwen/Qwen3.8-27B from Hugging Face")
 
     # The measuring child then starts from them without a download.
     monkeypatch.setattr(origin, "original_weights", lambda path: 1 / 0)
@@ -241,3 +247,208 @@ async def test_the_scheduler_downloads_only_once_chosen_and_before_measuring(
         ref, "torch", platform, runner=lambda *a, **k: 1 / 0, artifact_directory=tmp_path / "art"
     )
     assert got == snapshot and len(downloads) == 1
+
+
+# songe models <model> download: what is about to happen, then a yes.
+
+PLAN = {
+    "repo": "Qwen/Qwen3.8-27B",
+    "bytes": 54 * 10**9,
+    "gguf": "Qwen3.8-27B-UD-Q4_K_M.gguf",
+    "folder": "/hf/hub",
+    "free": 120 * 10**9,
+    "needed": 54 * 10**9,
+    "room": True,
+    "token": True,
+}
+
+
+def test_the_plan_is_read_from_the_file_with_the_destination_and_its_free_space(
+    tmp_path, monkeypatch
+):
+    no_network(monkeypatch)
+    source = quant(tmp_path / "Qwen3.8-27B-UD-Q4_K_M.gguf", repos=["Qwen/Qwen3.8-27B"])
+    monkeypatch.setattr(origin, "cache_dir", lambda: tmp_path / "hub")
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    monkeypatch.setenv("HF_TOKEN", "hf_x")
+    usage = SimpleNamespace(free=80 * 10**9, total=10**12)
+    monkeypatch.setattr("shutil.disk_usage", lambda path: usage)
+    from songe.models.convert import download_plan
+
+    plan = download_plan(source)
+    assert plan["repo"] == "Qwen/Qwen3.8-27B"
+    assert plan["gguf"] == source.name and plan["folder"] == str(tmp_path / "hub")
+    assert plan["free"] == usage.free and plan["token"] and plan["room"]
+
+    usage.free = 0
+    monkeypatch.delenv("HF_TOKEN")
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "nohome"))
+    plan = download_plan(source)
+    assert not plan["room"] and not plan["token"] and plan["needed"] > plan["bytes"]
+
+    with pytest.raises(ValueError, match="names no original weights"):
+        download_plan(quant(tmp_path / "plain.gguf"))
+
+
+def test_the_notice_says_what_how_big_from_where_with_which_login_and_into_where():
+    from songe import wording
+
+    text = wording.original_download_notice(PLAN)
+    assert text.startswith(
+        "This downloads Qwen/Qwen3.8-27B (about 54 GB) from Hugging Face"
+        " (huggingface.co), using your Hugging Face login, into /hf/hub."
+        " 120 GB free there. Songe will train from it instead of"
+        " Qwen3.8-27B-UD-Q4_K_M.gguf."
+    )
+    assert "without a Hugging Face login" in wording.original_download_notice(
+        PLAN | {"token": False}
+    )
+
+
+def download_command(monkeypatch, plan, *, tty, answer=None):
+    from songe import cli
+
+    calls = []
+
+    def control(self, action, **payload):
+        calls.append(action)
+        return dict(plan) if action == "download_plan" else {"ok": True}
+
+    monkeypatch.setattr(cli.LocalClient, "control", control)
+    monkeypatch.setattr(cli.LocalClient, "snapshot", lambda self: {"models": []})
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: tty)
+    prompts = []
+
+    def ask(prompt):
+        if answer is None:
+            pytest.fail("must not ask")
+        prompts.append(prompt)
+        return answer
+
+    monkeypatch.setattr("builtins.input", ask)
+    return cli, calls, prompts
+
+
+def download_args(tmp_path):
+    return ["--data-dir", str(tmp_path / "data"), "models", "Qwen3.8-27B-UD", "download"]
+
+
+@pytest.mark.parametrize("answer", ["", "n", "no"])
+def test_download_asks_first_and_no_is_the_default(tmp_path, monkeypatch, capsys, answer):
+    cli, calls, prompts = download_command(monkeypatch, PLAN, tty=True, answer=answer)
+    assert cli.main(download_args(tmp_path)) == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "This downloads Qwen/Qwen3.8-27B (about 54 GB) from Hugging Face" in out
+    assert prompts == ["Continue? (y/N) "]
+    assert calls == ["download_plan"]  # nothing chosen, nothing downloaded
+    assert "Nothing downloaded" in out
+
+
+def test_download_goes_ahead_on_yes(tmp_path, monkeypatch):
+    cli, calls, _ = download_command(monkeypatch, PLAN, tty=True, answer="y")
+    assert cli.main(download_args(tmp_path)) == 0
+    assert calls == ["download_plan", "download_original"]
+
+
+def test_download_without_a_terminal_needs_yes(tmp_path, monkeypatch, capsys):
+    cli, calls, _ = download_command(monkeypatch, PLAN, tty=False)
+    assert cli.main(download_args(tmp_path)) == 1
+    assert "--yes" in capsys.readouterr().err
+    assert calls == ["download_plan"]
+    assert cli.main(download_args(tmp_path) + ["--yes"]) == 0
+    assert calls[-1] == "download_original"
+
+
+def test_download_refuses_up_front_without_room(tmp_path, monkeypatch, capsys):
+    full = PLAN | {"room": False, "free": 10 * 10**9, "needed": 56 * 10**9}
+    cli, calls, _ = download_command(monkeypatch, full, tty=True)
+    for extra in ([], ["--yes"]):
+        assert cli.main(download_args(tmp_path) + extra) == 1
+        err = " ".join(capsys.readouterr().err.split())
+        assert "Not enough free space to download Qwen/Qwen3.8-27B" in err
+        assert "56 GB needed in /hf/hub, 10 GB free there" in err
+    assert calls == ["download_plan", "download_plan"]
+
+
+async def test_the_download_shows_its_progress_and_how_it_ended(tmp_path, monkeypatch):
+    import songe.artifacts.storage as storage
+    from songe import wording
+    from songe.schedule import Scheduler
+
+    source = quant(tmp_path / "Qwen3.8-27B-UD-Q4_K_M.gguf", repos=["Qwen/Qwen3.8-27B"])
+    snapshot = tmp_path / "hub/snapshots/rev"
+    snapshot.mkdir(parents=True)
+    (snapshot / "config.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(storage, "artifact_root", lambda config, store: tmp_path / "art")
+    events, seen = [], []
+    learner = SimpleNamespace(
+        get={"download_original": True}.get,
+        event=lambda stage, text: events.append((stage, text)),
+    )
+    owner = SimpleNamespace(
+        config=SimpleNamespace(model_ref={"path": str(source), "format": "gguf"}, model_key="q"),
+        store=SimpleNamespace(root=tmp_path, scoped=lambda key: learner),
+        reason="",
+    )
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace())
+    found = origin.Origin("Qwen/Qwen3.8-27B", "rev", 54 * 10**9)
+    monkeypatch.setattr(origin, "original_weights", lambda path: found)
+    monkeypatch.setattr(origin, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        "shutil.disk_usage", lambda path: SimpleNamespace(free=2**40, total=2**41)
+    )
+
+    def stopped(o, progress=None):
+        progress(12 * 10**9)
+        seen.append(owner.reason)
+        raise OSError("connection reset")
+
+    monkeypatch.setattr(origin, "download", stopped)
+    await Scheduler.fetch_original(owner)
+    assert seen == ["Downloading Qwen/Qwen3.8-27B from Hugging Face · 12 of 54 GB"]
+    assert wording.status_copy({"activity": {"now": seen[0]}}) == (
+        "Downloading Qwen/Qwen3.8-27B from Hugging Face",
+        "12 of 54 GB",
+    )
+    assert ("download", seen[0]) in events
+    assert events[-1] == (
+        "download",
+        "Download of Qwen/Qwen3.8-27B from Hugging Face stopped · connection reset",
+    )
+
+    events.clear()
+    monkeypatch.setattr(origin, "download", lambda o, progress=None: snapshot)
+    await Scheduler.fetch_original(owner)
+    assert events[-1] == (
+        "download",
+        "Downloaded Qwen/Qwen3.8-27B from Hugging Face · 54 GB · training starts from it",
+    )
+
+
+def test_now_says_the_download_plainly(config, store):
+    from songe.models import registry
+    from songe.status import activity
+
+    registry.migrate(config, store)
+    registry.set_learning(store, config.base_identifier, "all")
+    registry.support(store, config.base_identifier, "pending")
+    models = registry.summaries(config, store)
+    worker = SimpleNamespace(
+        active_model=config.base_identifier,
+        reason="Downloading Qwen/Qwen3.8-27B from Hugging Face · 12 of 54 GB",
+        idle_threshold_seconds=600,
+        last_traffic=0,
+        process=None,
+    )
+    result = activity(config, store, worker, None, models, live=True)
+    assert result["now"] == "Downloading Qwen/Qwen3.8-27B from Hugging Face · 12 of 54 GB"
+
+
+def test_flow_keeps_one_progress_line(tmp_path):
+    from songe.log import Store
+
+    store = Store(tmp_path)
+    for done in (4, 12, 20):
+        store.event("download", f"Downloading Org/M from Hugging Face · {done} of 54 GB")
+    lines = [e["text"] for e in store.events(10, every_model=True)]
+    assert lines == ["Downloading Org/M from Hugging Face · 20 of 54 GB"]

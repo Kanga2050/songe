@@ -176,6 +176,7 @@ once, and trains on what fits. See [DESIGN.md](DESIGN.md).
 | `songe open` | the dashboard in your browser |
 | `songe models` | each model, and whether it dreams on its own |
 | `songe models MODEL on\|off` | auto-dream for one model |
+| `songe models MODEL download` | for a GGUF Songe cannot train: download the original weights it names from Hugging Face and train from them (says what, how big and where, then asks; `--yes` skips the question) |
 | `songe sleep` | start a Deep Dream now |
 | `songe undo MODEL` | go back one version |
 | `songe pause` / `songe resume` | stop and restart learning |

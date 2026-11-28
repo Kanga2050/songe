@@ -164,36 +164,50 @@ def downloaded(record):
     return path if (path / "config.json").is_file() else None
 
 
-def fetch_original(config, store):
+def fetch_original(config, store, progress=None):
     """Download a GGUF model's original weights where the measuring child
-    will find them, before measuring starts."""
+    will find them, before measuring starts. Says why when it cannot
+    (ValueError, DiskSpace, or the download's own error).
+
+    progress(repo, bytes_so_far, total_bytes) follows the download."""
     from ..artifacts.storage import artifact_root
 
     source = Path(config.model_ref["path"])
     cache = Path(artifact_root(config, store)) / "models"
     cache.mkdir(parents=True, exist_ok=True)
     record = cache / (source_key(source) + "-origin.json")
-    return downloaded(record) or original_base(source, record)
+    return downloaded(record) or original_base(
+        source, record, progress=progress, strict=True
+    )
 
 
-def original_base(source, record):
+def original_base(source, record, *, progress=None, strict=False):
     """The weights the GGUF was quantized from, downloaded into the Hugging
-    Face cache, or None. Called only once the user opted in."""
+    Face cache, or None (strict: an error that says why). Called only once
+    the user opted in."""
     import logging
 
     from . import origin
 
+    def missing(why):
+        if strict:
+            raise ValueError(why)
+        return None
+
     try:
         import huggingface_hub  # noqa: F401
     except ImportError:
-        return None
+        return missing("the Hugging Face downloader (huggingface_hub) is not installed")
     try:
         found = origin.original_weights(source)
-    except Exception:
+    except Exception as exc:
         logging.getLogger(__name__).warning("gguf_origin_check_failed", exc_info=True)
-        return None
+        return missing(f"could not check the weights on Hugging Face ({exc})")
     if found is None:
-        return None
+        return missing(
+            "no repository it names on Hugging Face holds the same weights"
+            " (offline, or it needs a Hugging Face login)"
+        )
     logging.getLogger(__name__).info(
         "gguf_origin %s: %s@%s", source.name, found.repo, found.revision[:12]
     )
@@ -201,15 +215,67 @@ def original_base(source, record):
         origin.cache_dir() or record.parent,
         max(0, found.bytes - origin.present_bytes(found)),
     )
-    path = origin.download(found)
+    path = origin.download(
+        found,
+        **(
+            {"progress": lambda done: progress(found.repo, done, found.bytes)}
+            if progress
+            else {}
+        ),
+    )
     from ..storage import write_json
 
     write_json(
         record,
         {"source": str(source), "repo": found.repo, "revision": found.revision,
-         "path": str(path)},
+         "path": str(path), "bytes": found.bytes},
     )
     return path
+
+
+def download_plan(source):
+    """What songe models <model> download would fetch, read from the GGUF
+    alone (no network): shown to the user before they say yes."""
+    import os
+    import shutil as disk
+
+    from ..artifacts.storage import DiskSpace, existing_parent, preflight
+    from . import origin
+
+    source = Path(source)
+    if source.suffix.lower() != ".gguf" or not source.is_file():
+        raise ValueError("Only a GGUF model's original weights can be downloaded")
+    repo = origin.named(source)
+    if not repo:
+        raise ValueError(
+            f"{source.name} names no original weights on Hugging Face to train from"
+        )
+    try:
+        import huggingface_hub  # noqa: F401
+    except ImportError:
+        raise ValueError(
+            "The Hugging Face downloader (huggingface_hub) is not installed"
+        ) from None
+    if os.environ.get("HF_HUB_OFFLINE") not in (None, "", "0"):
+        raise ValueError("Hugging Face is set offline here (HF_HUB_OFFLINE)")
+    size = read_gguf(source).parameters * 2  # bf16 originals
+    folder = origin.cache_dir()
+    free = disk.disk_usage(existing_parent(folder)).free
+    try:
+        preflight([(folder, size)])
+        needed, room = size, True
+    except DiskSpace as full:
+        needed, room = full.required, False
+    return {
+        "repo": repo,
+        "bytes": size,
+        "gguf": source.name,
+        "folder": str(folder),
+        "free": free,
+        "needed": needed,
+        "room": room,
+        "token": origin.uses_login(),
+    }
 
 
 def _transformers_reads(source):

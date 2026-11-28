@@ -101,6 +101,11 @@ def _token():
         return None
 
 
+def uses_login():
+    """Whether requests to Hugging Face carry the user's token."""
+    return _token() is not None
+
+
 def _decode(raw, dtype):
     import numpy as np
 
@@ -220,16 +225,50 @@ def original_weights(path, *, transport=None):
     return None
 
 
-def download(origin):
+def download(origin, progress=None, every=5.0):
     """The original weights in the Hugging Face cache (an interrupted
-    download resumes; weights already there are not fetched again)."""
+    download resumes; weights already there are not fetched again).
+
+    progress(bytes_so_far) is called every few seconds while it runs."""
+    import threading
+
     from huggingface_hub import snapshot_download
 
-    return Path(
-        snapshot_download(
-            origin.repo, revision=origin.revision, allow_patterns=list(FILES)
+    done = threading.Event()
+
+    def watch():
+        while not done.wait(every):
+            try:
+                progress(min(origin.bytes, fetched_bytes(origin)))
+            except Exception:  # noqa: BLE001 - a status line only
+                pass
+
+    watcher = threading.Thread(target=watch, daemon=True) if progress else None
+    if watcher:
+        watcher.start()
+    try:
+        return Path(
+            snapshot_download(
+                origin.repo, revision=origin.revision, allow_patterns=list(FILES)
+            )
         )
-    )
+    finally:
+        done.set()
+        if watcher:
+            watcher.join(timeout=1)
+
+
+def fetched_bytes(origin):
+    """Bytes of this repository already in the Hugging Face cache, partial
+    files included: how far its download has come."""
+    root = cache_dir()
+    if root is None:
+        return 0
+    blobs = root / ("models--" + origin.repo.replace("/", "--")) / "blobs"
+    try:
+        return sum(p.stat().st_size for p in blobs.iterdir() if p.is_file())
+    except OSError:
+        return 0
 
 
 def present_bytes(origin):

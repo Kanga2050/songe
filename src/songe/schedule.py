@@ -936,9 +936,15 @@ class Scheduler:
         """A GGUF's original weights, once the user chose them (songe models
         <model> download), are downloaded before measuring starts: the memory
         guard samples the machine while it measures, and a 55 GB download
-        inside it stopped three Dreams in a row. Any failure leaves it to the
-        measuring child, which says why."""
-        from .models.convert import fetch_original
+        inside it stopped three Dreams in a row. Now and Flow say it is
+        downloading, how far, and then that it finished or why it stopped."""
+        from .interface_copy import terse
+        from .models.convert import downloaded, fetch_original, source_key
+        from .wording import (
+            original_download_stopped,
+            original_downloaded,
+            original_downloading,
+        )
 
         if (self.config.model_ref or {}).get("format") != "gguf":
             return
@@ -949,11 +955,61 @@ class Scheduler:
         )
         if not learner.get("download_original"):
             return  # Nothing contacts the hub unless the user chose it.
-        self.reason = "downloading the original weights to train on"
+        source = Path(self.config.model_ref["path"])
+        record = None
         try:
-            await asyncio.to_thread(fetch_original, self.config, self.store)
-        except Exception:
+            from .artifacts.storage import artifact_root
+
+            record = (
+                Path(artifact_root(self.config, self.store))
+                / "models"
+                / (source_key(source) + "-origin.json")
+            )
+            if downloaded(record):
+                return  # Already here: nothing to download or say.
+        except Exception:  # noqa: BLE001 - fetch_original says why below
+            pass
+        try:
+            from .models.origin import named
+
+            repo = named(source)
+        except Exception:  # noqa: BLE001
+            repo = None
+        # Said plainly where Now is shown and in Flow (songe status, the
+        # dashboard), then a line that it finished or why it stopped.
+        self.reason = f"Downloading {repo or 'the original weights'} from Hugging Face · checking the weights"
+        shown = {"at": 0.0}
+
+        def learner_event(stage, text):
+            if hasattr(learner, "event"):
+                learner.event(stage, text)
+
+        def progress(found, done, total):
+            line = original_downloading(found, done, total)
+            self.reason = line
+            if time.monotonic() - shown["at"] >= 30:
+                shown["at"] = time.monotonic()
+                learner_event("download", line)
+
+        learner_event("download", self.reason)
+        try:
+            path = await asyncio.to_thread(
+                fetch_original, self.config, self.store, progress
+            )
+        except Exception as exc:
             logger.warning("gguf_origin_fetch_failed", exc_info=True)
+            self.reason = original_download_stopped(repo, terse(exc))
+            learner_event("download", self.reason)
+            return
+        size = 0
+        try:
+            info = json.loads(record.read_text(encoding="utf-8"))
+            repo, size = info.get("repo") or repo, int(info.get("bytes") or 0)
+        except Exception:  # noqa: BLE001 - the line says less, nothing fails
+            pass
+        self.reason = original_downloaded(repo, size)
+        learner_event("download", self.reason)
+        logger.info("gguf_origin_downloaded %s", path)
 
     async def tick(self):
         if self.returning:

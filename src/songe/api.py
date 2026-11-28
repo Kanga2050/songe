@@ -126,6 +126,17 @@ def settings(config, store):
     }
 
 
+def original_download_plan(store, model):
+    """What downloading a GGUF model's original weights would fetch, where
+    to, and whether there is room: asked before anything is downloaded."""
+    from .models.convert import download_plan
+    from .models.registry import model_config, resolve
+
+    model = resolve(store, model)
+    config = model_config(Config.load(store.root), store, model)
+    return download_plan((config.model_ref or {}).get("path") or "")
+
+
 def snapshot(config, store, scheduler=None, *, live=False, release=None, lean=False):
     from .learning_summary import summaries as learning_summaries
     from .models import library, registry
@@ -717,6 +728,7 @@ def api_routes(config, store, scheduler=None, *, release=None):
                 "model",
                 "auto_dream",
                 "download_original",
+                "download_plan",
                 "remove_lesson",
                 "undo_quick",
                 "cancel",
@@ -810,6 +822,19 @@ def api_routes(config, store, scheduler=None, *, release=None):
                         quick.undo, model_scope(store, model), payload.get("id")
                     )
                     return JSONResponse({"ok": True, "message": f"Quick Dream undone · {gone} preference{'s' if gone != 1 else ''} removed from new sessions"})
+                elif action == "download_plan":
+                    # What songe models <model> download would fetch, shown
+                    # before the user says yes; read from the file alone.
+                    from .models.library import materialize
+
+                    await asyncio.to_thread(
+                        materialize, Config.load(store.root), store, payload.get("model")
+                    )
+                    return JSONResponse(
+                        await asyncio.to_thread(
+                            original_download_plan, store, payload.get("model")
+                        )
+                    )
                 elif action == "download_original":
                     # The user's yes to training from a GGUF's original
                     # weights; the next Deep Dream downloads them.
@@ -1208,5 +1233,17 @@ class LocalClient:
             store.invalidate_pending()
         elif action == "forget" and payload.get("confirm") is True:
             forget_experience(store)
+        elif action == "download_plan":
+            return original_download_plan(store, payload.get("model"))
+        elif action == "download_original":
+            from .models import registry
+
+            registry.migrate(self.config, store)
+            model = registry.resolve(store, payload.get("model"))
+            store.scoped(model).set("download_original", True)
+            row = registry.find(store, model)
+            if row and row.get("support") == "unsupported":
+                registry.support(store, model, "pending")
+            return {"ok": True, "download_original": True}
         else:
             raise ValueError("Unknown or unconfirmed control action")

@@ -115,6 +115,11 @@ def status_copy(data):
                 ],
             )
         )
+    if reason.startswith("Downloading ") and " from Hugging Face" in reason:
+        # A GGUF's original weights (songe models <model> download): said
+        # as is, the repository's name untouched.
+        title, _, detail = reason.partition(" · ")
+        return title, detail
     if data.get("paused") and not reason.startswith("pausing"):
         return "Paused", "Run songe resume to continue"
     if reason.startswith("pausing · "):
@@ -352,13 +357,63 @@ def gguf_untrainable(architecture):
     )
 
 
-OFFER_MARK = "download · songe models "
+OFFER_MARK = "download from Hugging Face · songe models "
 
 
 def gguf_original_offer(repo, size, model):
     """Training needs the GGUF's original weights; nothing is fetched before
     the user says so."""
     return f"train from {repo} · about {size} {OFFER_MARK}{model} download"
+
+
+def whole_gb(count):
+    return f"{count / 1e9:.0f} GB" if count >= 1e9 else f"{count / 1e9:.1f} GB"
+
+
+def original_download_notice(plan):
+    """What songe models <model> download is about to do, before it asks."""
+    login = (
+        "using your Hugging Face login"
+        if plan.get("token")
+        else "without a Hugging Face login"
+    )
+    return (
+        f"This downloads {plan['repo']} (about {whole_gb(plan['bytes'])}) from "
+        f"Hugging Face (huggingface.co), {login}, into {plan['folder']}. "
+        f"{whole_gb(plan['free'])} free there. Songe will train from it instead "
+        f"of {plan['gguf']}. The download starts with the next Deep Dream; "
+        "songe status and the dashboard show its progress."
+    )
+
+
+def original_download_no_room(plan):
+    return (
+        f"Not enough free space to download {plan['repo']}: about "
+        f"{whole_gb(plan['needed'])} needed in {plan['folder']}, "
+        f"{whole_gb(plan['free'])} free there. Nothing was downloaded."
+    )
+
+
+def original_downloading(repo, done, total):
+    """The Now line and Flow line while the original weights download."""
+    amount = (
+        f"{done / 1e9:.0f} of {total / 1e9:.0f} GB" if total else whole_gb(done)
+    )
+    return f"Downloading {repo} from Hugging Face · {amount}"
+
+
+def original_downloaded(repo, size):
+    return (
+        f"Downloaded {repo} from Hugging Face · {whole_gb(size)}"
+        " · training starts from it"
+    )
+
+
+def original_download_stopped(repo, why):
+    return (
+        f"Download of {repo or 'the original weights'} from Hugging Face stopped"
+        f" · {why}"
+    )
 
 
 def model_problem(model):
