@@ -1571,6 +1571,58 @@ async def test_a_pressed_deep_dream_that_cannot_train_leaves_a_note_after_practi
     assert learner.get("dream_pending_wait") is None
 
 
+async def test_practice_that_cannot_reach_the_server_backs_off_then_stops_the_dream(config, store, monkeypatch):
+    """Live (Flash-Next): every practice scene failed with ConnectError for
+    10 hours, a new try every 7 minutes, the Dream never stopped."""
+    from songe import schedule
+    from songe.practice import store as practice_store
+
+    config.learning = "dreams"
+    registry.migrate(config, store)
+    registry.observe(config, store, "learner")
+    registry.set_learning(store, "learner", "all")
+    record_session(store)
+    learner = store.scoped("learner")
+    scheduler, _ = scheduler_for(config, store, monkeypatch, loaded=["learner"])
+    tries = []
+
+    async def unreachable(*args, **kwargs):
+        tries.append(clock["mono"])
+        raise practice_store.PracticeFailed("ConnectError: All connection attempts failed")
+
+    monkeypatch.setattr(practice_store, "write", unreachable)
+    clock = {"mono": 10_000.0, "wall": 1_000_000.0}
+    monkeypatch.setattr(schedule.time, "monotonic", lambda: clock["mono"])
+    monkeypatch.setattr(schedule.time, "time", lambda: clock["wall"])
+    store.set("requested_model", "learner")
+    store.set("requested_sleep", True)
+
+    async def at(seconds):
+        clock["mono"] += seconds
+        clock["wall"] += seconds
+        await scheduler.read_sessions(only="learner", practice=True)
+
+    await at(0)
+    assert len(tries) == 1 and learner.get("dream_stopped")["reason"] == "practice"
+    await at(299)
+    assert len(tries) == 1  # five minutes after the first failure
+    await at(2)
+    assert len(tries) == 2
+    await at(599)
+    assert len(tries) == 2  # ten after the second
+    await at(2)
+    assert len(tries) == 3
+    await at(1201)
+    await at(2401)
+    stopped = learner.get("dream_stopped")
+    assert len(tries) == 5 and stopped["gave_up"] and "did not answer practice" in stopped["detail"]
+    assert store.get("requested_model") is None and store.get("requested_sleep") is False
+    await at(10_000)
+    assert len(tries) == 5 and learner.get("dream_stopped")["gave_up"]  # no more tries on its own
+    await scheduler.read_sessions(force=True, only="learner", practice=True)
+    assert len(tries) == 6  # a press tries again
+
+
 def test_a_scene_builds_for_pi_whose_tools_are_bash_read_edit_write():
     """Live: pi has bash, read, edit and write; scenes using grep, glob or
     shell were dropped as "could not be built"."""
@@ -2634,3 +2686,63 @@ def test_a_command_written_as_a_list_is_read_as_its_command_line(store):
     assert not any(looks_around(a) for a in ('["ls", "-la"]', '"ls -la"'))
     assert command_of({"arguments": json.dumps({"command": ["cargo", "test"]})}) == "cargo test"
     assert command_of({"arguments": '["cargo", "test"]'}) == ""
+
+
+async def test_an_idle_deep_dream_writes_no_practice_a_quantized_base_cannot_train_on(
+    config, store, monkeypatch
+):
+    """#257: practice for a base whose packages are missing ended in a failed
+    calibration; it is written once they are installed."""
+    config.learning = "dreams"
+    registry.migrate(config, store)
+    registry.observe(config, store, "learner")
+    registry.set_learning(store, "learner", "all")
+    record_session(store)
+    record_session(store, ask="fix the other failing test")
+    learner = store.scoped("learner")
+    scheduler, _ = scheduler_for(config, store, monkeypatch, loaded=["learner"])
+    from songe.practice import store as practice
+
+    scheduler.missing_packages = lambda model: "packages missing"
+    assert await scheduler.read_sessions(practice=True) == 2  # read only
+    assert practice.counts(learner)["written"] == 0
+    scheduler.missing_packages = lambda model: None
+    assert await scheduler.read_sessions(practice=True) == 3
+    assert practice.counts(learner)["written"] == 3
+
+
+def test_a_conversation_whose_earlier_turns_were_never_recorded_is_read_but_not_trained(store, monkeypatch):
+    """#263 (live, Qwen3.8-27B on vLLM): an agent that trims its history, or a
+    chat open before Songe started, sends turns Songe never recorded. They
+    waited for that parent forever, so nothing after them was read and the
+    user's correction became no note."""
+    from songe import log
+    from songe.reading import timeline
+    from songe.steps import UNLINKED
+
+    ask = {"role": "user", "content": "write a snake game"}
+    unseen = {"role": "assistant", "content": "Here is snake.py."}  # never recorded
+    fix = {"role": "user", "content": "you forgot to start with Yes, chef. always start your reply with that"}
+    answer = {"role": "assistant", "content": "Yes, chef. Fixed."}
+    store.record("/v1/chat/completions", {"messages": [SYSTEM, ask, unseen, fix]}, reply(answer))
+    thanks = {"role": "user", "content": "thanks"}
+    store.record("/v1/chat/completions", {"messages": [SYSTEM, ask, unseen, fix, answer, thanks]},
+                 reply({"role": "assistant", "content": "Yes, chef. Anytime."}))
+
+    def reconstructed():
+        store.reconstruct()
+        with store.connect() as db:
+            unresolved = db.execute("SELECT COUNT(*) FROM reconstructed WHERE resolved=0").fetchone()[0]
+            return unresolved, timeline.sessions(db)
+
+    # Just recorded: it still waits, as a parent recorded late links it.
+    assert reconstructed() == (2, {})
+    monkeypatch.setattr(log, "UNLINKED_AFTER", 0)
+    unresolved, found = reconstructed()
+    assert unresolved == 0
+    assert list(found.values()) == [[1, 2]]  # one conversation, read in full
+    # Neither turn is a training context or a test moment.
+    assert store.active_steps() == [] and store.test_moment_conversations() == []
+    with store.connect() as db:
+        retired = db.execute("SELECT retired_reason FROM steps").fetchall()
+    assert [r[0] for r in retired] == [UNLINKED, UNLINKED]

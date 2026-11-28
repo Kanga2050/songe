@@ -44,9 +44,10 @@ class TorchOptions:
     embedding_on_host: str = "auto"
     # Activations saved for backward go to host RAM (pinned) during training.
     offload_activations: str = "auto"
-    # Packed experts (Inkling-2) in pinned host RAM, copied in per use:
-    # ~16 GB more GPU memory for longer windows, at the cost of PCIe traffic.
-    experts_on_host: str = "off"
+    # Packed experts in pinned host RAM, copied in per use: GPU memory for
+    # longer windows at the cost of PCIe traffic. "auto": Flash-Next's 68 GB
+    # go to host RAM, Inkling-2-Mini's 16 GB stay on the card.
+    experts_on_host: str = "auto"
 
 
 @dataclass(frozen=True)
@@ -165,11 +166,15 @@ def repage(optimizer):
             values[key] = paged
 
 
-def needs_4bit(parameter_count, available_bytes, memory_fraction):
+def needs_4bit(parameter_count, available_bytes, memory_fraction, model_config=None):
     if available_bytes <= 0 or not 0 < memory_fraction <= 1:
         raise ValueError(
             "Loading requires measured free memory and a valid memory_fraction"
         )
+    if getattr(model_config, "quantization_config", None):
+        # Stored quantized (FP8, NVFP4...): it loads with its own config, and
+        # transformers refuses a bitsandbytes config on top of it.
+        return False
     return parameter_count * 2 > available_bytes * memory_fraction
 
 
@@ -238,7 +243,7 @@ class TorchBackend:
             parameters = sum(p.numel() for p in skeleton.parameters())
             del skeleton
             self.quantized = needs_4bit(
-                parameters, self.available_bytes, config.memory_fraction
+                parameters, self.available_bytes, config.memory_fraction, model_config
             )
         dtype = torch.float32 if self.device.type == "cpu" else torch.bfloat16
         if (
@@ -276,7 +281,9 @@ class TorchBackend:
                 config.model,
                 self.device,
                 dtype,
-                experts_on_host=self._auto(self._option("experts_on_host")),
+                experts_on_host=packed_experts.experts_on_host(model_config)
+                if self._option("experts_on_host") == "auto"
+                else self._auto(self._option("experts_on_host")),
             )
         else:
             self.model = AutoModelForCausalLM.from_pretrained(config.model, **kwargs)
@@ -303,7 +310,7 @@ class TorchBackend:
                     lora_alpha=config.rank * config.lora_scale,
                     lora_dropout=0.0,
                     target_modules=(
-                        packed_experts.LORA_TARGETS
+                        packed_experts.lora_targets(model_config)
                         if self.packed_experts
                         else "all-linear"
                     ),
@@ -969,22 +976,27 @@ class TorchBackend:
         )
         with contextlib.ExitStack() as stack:
             stack.callback(self.model.eval)
-            stack.enter_context(saving)
             # Entered for the backward pass too: it runs the layers again.
             if not stack.enter_context(keeping):
                 # Remembered, so later steps do not read a prefix for nothing.
                 self._window_only, past = True, None
             inputs = self.torch.tensor([tail + y[:-1]], device=self.device)
-            hidden = (
-                self._causal()
-                .base_model(
-                    input_ids=inputs,
-                    past_key_values=past,
-                    use_cache=past is not None,
-                    return_dict=True,
+            # Only the layers' activations go to host RAM. The head's chunks
+            # below are checkpointed, and a checkpoint saves its inputs with
+            # the hooks around it: offloaded, a chunk (a slice) came back as a
+            # fresh copy, linear took another kernel when the head ran again
+            # (torch 2.11: mm, not bmm) and every step failed (CheckpointError).
+            with saving:
+                hidden = (
+                    self._causal()
+                    .base_model(
+                        input_ids=inputs,
+                        past_key_values=past,
+                        use_cache=past is not None,
+                        return_dict=True,
+                    )
+                    .last_hidden_state[:, response_positions(tail, y)]
                 )
-                .last_hidden_state[:, response_positions(tail, y)]
-            )
             total = hidden.new_zeros((), dtype=self.torch.float32)
 
             def head_loss(student_h, teacher_h):

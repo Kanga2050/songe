@@ -725,6 +725,9 @@ def test_calibration_persists_observed_unsupported_reason(learners, monkeypatch)
     )
     with pytest.raises(ValueError, match="gradients"):
         calibrate.main()
+    assert registry.find(store, "second")["support"] == "trainable"  # one try is not final
+    with pytest.raises(ValueError, match="gradients"):
+        calibrate.main()
     row = registry.find(store, "second")
     assert row["support"] == "unsupported"
     assert (
@@ -733,6 +736,45 @@ def test_calibration_persists_observed_unsupported_reason(learners, monkeypatch)
     )
     assert registry.find(store, "first")["support"] == "trainable"
 
+
+
+def test_one_load_error_does_not_mark_a_model_unsupported(learners, monkeypatch):
+    """Qwen3.8-27B-FP8 beside vLLM: transformers refused the 4-bit load Songe asked
+    for ("quantized with FineGrainedFP8Config but you are passing a
+    BitsAndBytesConfig"). That one ValueError marked the model unsupported for good,
+    so no later Dream ran, even after the cause was fixed. A ValueError is final
+    only when the next try raises the same one; a try that works clears it."""
+    import sys
+
+    from songe.sleep import calibrate
+
+    _, store = learners
+    refused = "The model is quantized with FineGrainedFP8Config but you are passing a BitsAndBytesConfig config."
+
+    def load(*a):
+        raise ValueError(refused)
+
+    monkeypatch.setattr(sys, "argv", ["calibrate", "--child", "--data-dir", str(store.root), "--model-key", "second"])
+    monkeypatch.setattr(calibrate, "_calibrate", load)
+    with pytest.raises(ValueError):
+        calibrate.main()
+    assert registry.find(store, "second")["support"] == "trainable"
+    monkeypatch.setattr(calibrate, "_calibrate", lambda *a: None)  # fixed: the next try works
+    calibrate.main()
+    monkeypatch.setattr(calibrate, "_calibrate", load)
+    with pytest.raises(ValueError):
+        calibrate.main()
+    assert registry.find(store, "second")["support"] == "trainable"  # a new first try
+    with pytest.raises(ValueError):
+        calibrate.main()
+    row = registry.find(store, "second")
+    assert row["support"] == "unsupported" and row["reason"] == refused
+    # An architecture that cannot train says so the first time.
+    monkeypatch.setattr(calibrate, "_calibrate", lambda *a: (_ for _ in ()).throw(NotImplementedError("no backward")))
+    registry.support(store, "second", "trainable")
+    with pytest.raises(NotImplementedError):
+        calibrate.main()
+    assert registry.find(store, "second")["support"] == "unsupported"
 
 @pytest.mark.parametrize("linux_mlx", [False, True])
 async def test_scheduler_runs_one_guarded_model_worker_and_yields_when_off(
@@ -1070,6 +1112,40 @@ def test_dream_calls_go_where_the_proxy_sends_the_version(config, store):
     assert scheduler.serving_endpoint(learned, "songe/x/night-3")[0] == (
         "http://127.0.0.1:41001/v1"
     )
+
+
+async def test_reader_reads_the_base_from_songes_copy_when_the_users_server_is_down(learners, monkeypatch):
+    """Live (Flash-Next, 117 GB): the user stopped their llama-server to make
+    room for training; Songe ran its own copy of it, yet every practice scene
+    went to the stopped server (722 ConnectErrors in 10 hours)."""
+    from songe import schedule
+
+    config, store = learners
+    config.upstream, config.server_owned = "llamacpp", True
+    config.upstream_url = "http://127.0.0.1:41001/v1"  # Songe's copy
+    config.server_source_url = "http://127.0.0.1:8080/v1"  # the user's
+    up = {"http://127.0.0.1:8080/v1": False}
+    monkeypatch.setattr(schedule, "answers", lambda url, timeout=3.0: up[url])
+    started = []
+
+    async def restart(version):
+        started.append(version["id"])
+
+    upstream = SimpleNamespace(owns_server=lambda: bool(started), restart=restart)
+    scheduler = ModelScheduler(config, store, upstream)
+    base = {"id": "base", "identifier": "/models/x.gguf"}
+    assert await scheduler.own_calls_endpoint(base, "/models/x.gguf") == (
+        "http://127.0.0.1:41001/v1", "/models/x.gguf")
+    assert started == ["base"]  # parked copy started once
+    assert (await scheduler.own_calls_endpoint(base, "/models/x.gguf"))[0] == "http://127.0.0.1:41001/v1"
+    assert started == ["base"]
+    reader = await scheduler.reader_for("first")
+    try:
+        assert reader.url == "http://127.0.0.1:41001/v1"
+    finally:
+        await reader.close()
+    up["http://127.0.0.1:8080/v1"] = True  # the user's server is back
+    assert (await scheduler.own_calls_endpoint(base, "/models/x.gguf"))[0] == "http://127.0.0.1:8080/v1"
 
 
 async def test_reader_reads_the_base_from_the_users_server(learners):
@@ -1696,3 +1772,35 @@ def test_llama_swap_init_offers_its_chat_models_from_the_source(monkeypatch):
                     server_source_url="http://127.0.0.1:9292/v1", server_owned=True)
     assert cli.llamaswap_offered(config) == ["qwen", "tiny"]
     assert asked == ["http://127.0.0.1:9292/v1"]
+
+
+async def test_a_deep_dream_on_a_quantized_model_says_what_to_install_before_practice(
+    learners, monkeypatch, tmp_path
+):
+    """Live (#257): an FP8 base without kernels practised for 11 to 23
+    minutes, then failed at calibration with only "songe doctor"."""
+    import json
+
+    from songe.backends import quantized
+
+    config, store = learners
+    scheduler = ModelScheduler(
+        config, store, SimpleNamespace(), platform=SimpleNamespace()
+    )
+    registry.support(store, "first", "trainable")
+    (tmp_path / "config.json").write_text(
+        json.dumps({"quantization_config": {"quant_method": "fp8"}}), encoding="utf-8")
+    policy = scheduler.config_for("first")
+    policy.model = str(tmp_path)
+    scheduler.config_for = lambda model: policy
+    monkeypatch.setattr(quantized.importlib.util, "find_spec", lambda name: None)
+
+    async def unread(model):
+        raise AssertionError("read and practised before the check")
+
+    scheduler.read_now = unread
+    reply = await scheduler.dream("first")
+    assert reply == {"started": False, "message": (
+        "Not yet · this model's quantized weights need 1 package to learn"
+        ' · install where Songe runs: pip install "kernels>=0.18.2,<0.19" · then press Dream')}
+    assert store.get("requested_sleep") is not True
