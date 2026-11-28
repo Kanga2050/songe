@@ -111,13 +111,15 @@ def not_admitted(store):
 # (the base against itself: 33). Kept as notes: 32 of 128, with the other
 # lessons held as before (58 of 96 at 6 passes; tq2 58).
 SHORT_ANSWER_WORDS = 40
+SHORT_ANSWERS_SEEN = 6  # teacher answers a lesson needs before its length decides
 
 
 def stays_note(store):
     """Ids of the lesson signals that stay notes (SHORT_ANSWER_WORDS): the
     median length of the teacher answers kept for a lesson, its note's
-    signals together (one wish said in several ways), is below the limit.
-    Scenes without a teacher's answer (an agent's) do not count."""
+    signals together (one wish said in several ways), is below the limit,
+    over at least SHORT_ANSWERS_SEEN answers. Scenes without a teacher's
+    answer (an agent's) do not count."""
     with store.connect() as db:
         rows = db.execute(
             "SELECT json_extract(payload,'$.signal_id'), json_extract(payload,'$.teacher_answer.content')"
@@ -137,7 +139,7 @@ def stays_note(store):
     for signal in words:
         lesson = next((n for n in notes if signal in n), {signal})
         lengths = sorted(n for s in lesson for n in words.get(s, []))
-        if lengths[len(lengths) // 2] < SHORT_ANSWER_WORDS:
+        if len(lengths) >= SHORT_ANSWERS_SEEN and lengths[len(lengths) // 2] < SHORT_ANSWER_WORDS:
             out |= lesson
     return out
 

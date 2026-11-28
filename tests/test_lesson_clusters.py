@@ -139,7 +139,8 @@ def test_a_lesson_about_an_answers_length_stays_a_note(store):
 
     def add(sid, lesson, answer, scenes=3):
         payload = {"id": sid, "session": f"s-{sid}", "type": "correction", "source": "user", "lesson": lesson,
-                   "text": lesson, "turn_kind": "lasting", "generality": "always", "revision": 1}
+                   "text": lesson, "turn_kind": "lasting", "generality": "always", "revision": 1,
+                   "exchanges": {"1": 1}}
         with store.connect() as db:
             db.execute("INSERT INTO signals VALUES (?,?,?,?,?,NULL)", (sid, store.model_id, f"s-{sid}", 1, json.dumps(payload)))
             for i in range(scenes):
@@ -148,13 +149,15 @@ def test_a_lesson_about_an_answers_length_stays_a_note(store):
                                {"id": f"{sid}#v{i}", "signal_id": sid, "messages": [{"role": "user", "content": "x"}],
                                 "teacher_note": "n", "teacher_answer": {"content": answer, "finished": True}})))
 
-    add("code", "Just the code.", "```bash\ndu -ch *.jpg\n```")
+    add("code", "Just the code.", "```bash\ndu -ch *.jpg\n```", scenes=6)
+    add("few", "Only the query.", "SELECT 1;", scenes=3)  # too few answers to say
     add("date", "Write dates like 1969-07-20.", "The RMS Titanic sank in the early hours of 1912-04-15. " * 6)
     add("agent", "Use pnpm, not npm.", "")  # an agent's scenes: no teacher's answer
     assert pool.stays_note(store) == {"code"}
     steps = pool.practice_steps(store) + pool.practice_steps(store, split="held_out")
-    assert sorted({s["signal_id"] for s in steps}) == ["agent", "date"]
-    assert sorted({k.split("#")[0] for k in pool.practice_revisions(store)}) == ["practice:agent", "practice:date"]
+    assert sorted({s["signal_id"] for s in steps}) == ["agent", "date", "few"]
+    assert sorted({k.split("#")[0] for k in pool.practice_revisions(store)}) == [
+        "practice:agent", "practice:date", "practice:few"]
     # One wish said in several ways is one lesson: its note's signals go together.
     add("code2", "No comments please, just the function.", "def add(a, b):\n    return a + b\n" + "x " * 40, scenes=2)
     assert "code2" not in pool.stays_note(store)  # alone its answers are long enough
