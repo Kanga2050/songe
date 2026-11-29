@@ -209,7 +209,8 @@ service moves to the new version by itself in a quiet moment.
 
 ## 🧭 Roadmap and contributing
 
-Where Songe is going: [ROADMAP.md](ROADMAP.md). Ideas and bugs are welcome as
+Where Songe is going: [ROADMAP.md](ROADMAP.md). Common questions:
+[docs/FAQ.md](docs/FAQ.md). Ideas and bugs are welcome as
 [issues](https://github.com/sous-labs/songe/issues). Questions and results from your nights go in
 [Discord](https://discord.gg/6bYCjyjr5z). To contribute, see
 [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
