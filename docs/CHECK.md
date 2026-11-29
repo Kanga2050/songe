@@ -115,7 +115,7 @@ judged outcomes carried over.
 If the backend cannot answer the judge's questions, the older rule decides
 and the record says `judged_error`: the KL to the teacher on the test
 moments must fall by more than its bootstrap noise, over at least 5
-conversations.
+measured moments (`min_heldout`).
 
 ## Which notes leave
 
