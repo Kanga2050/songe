@@ -327,6 +327,7 @@ async def test_dream_reads_replies_now_however_few(learners, monkeypatch):
     await scheduler.dream_task
     assert len(batches) == 2  # batch after batch until none is left
     assert store.get("requested_sleep") is not True
+    assert ("review", "1 replies") in [(e["stage"], e["text"]) for e in store.events()]
 
 
 async def test_a_dream_warns_about_missing_linear_attention_kernels(learners, monkeypatch, tmp_path):
@@ -358,7 +359,6 @@ async def test_a_dream_warns_about_missing_linear_attention_kernels(learners, mo
     assert "flash-linear-attention" in reply["message"]
     assert "causal-conv1d" in reply["message"]
     assert store.get("requested_sleep") is True
-    assert ("review", "1 replies") in [(e["stage"], e["text"]) for e in store.events()]
 
 
 async def test_a_model_the_server_refuses_is_not_reloaded_on_every_retry(
