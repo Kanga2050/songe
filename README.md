@@ -144,6 +144,8 @@ base_url = "http://127.0.0.1:7613/v1"
 | You see | each new preference, with a before/after where the answer changes | why the new version was or was not used |
 | Undo | undo the Quick Dream, or remove one preference | go back to any earlier version |
 
+One lesson followed through a real run, from correction to the answers afterwards: [docs/EXAMPLE.md](docs/EXAMPLE.md).
+
 With **auto-dream** on, Dreams start when your agent has been quiet for a
 while. Or press **Dream** in the dashboard (`songe open`). A Dream never just
 disappears: it keeps going on the page, or says why it stopped.
