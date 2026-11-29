@@ -1290,6 +1290,20 @@ def print_training_status(root, model):
     )
 
 
+def accelerator_kinds():
+    from .platform import current
+
+    return {a.kind for a in current().accelerators()}
+
+
+def llama_server_missing(config):
+    """A llama.cpp setup whose llama-server binary is nowhere to be found."""
+    binary = (config.server_command or ["llama-server"])[0]
+    return config.upstream == "llamacpp" and not (
+        shutil.which(binary) or Path(binary).is_file()
+    )
+
+
 def measured_hardware():
     from .platform import current
 
@@ -1347,6 +1361,8 @@ def last_errors(root):
 
 def doctor(config, root, local):
     from . import agents
+    from .backends import install as dependencies
+    from .wording import LLAMA_SERVER_MISSING, torch_missing_line
 
     problems = []
     try:
@@ -1367,6 +1383,13 @@ def doctor(config, root, local):
         )
     )
     print(f"Accelerator: {accelerator}")
+    try:
+        missing = dependencies.missing_torch(root, accelerator_kinds())
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        missing = None
+    if missing:
+        print(torch_missing_line(missing))
+        problems.append("training runtime")
     print(
         f"Memory: {available / 1e9:.1f} of {total / 1e9:.1f} GB free"
         if available is not None and total is not None
@@ -1395,6 +1418,11 @@ def doctor(config, root, local):
         + (f" ({', '.join(tools)})" if tools else "")
         + f"; {endpoint}"
     )
+    # Songe starts llama-server itself, or the user's server is down: without
+    # the binary every request fails (502).
+    if llama_server_missing(config) and (config.server_owned or "upstream" in problems):
+        print(LLAMA_SERVER_MISSING)
+        problems.append("llama-server")
     configured, invalid = [], []
     try:
         for kind, path in agents.targets():
