@@ -46,16 +46,13 @@ def test_a_linear_attention_model_names_the_fast_kernels_it_lacks(tmp_path, monk
 
     monkeypatch.setattr(quantized.sys, "platform", "linux")
     monkeypatch.setattr(quantized.importlib.util, "find_spec", lambda name: None)
-    assert slow_kernels(linear(tmp_path)) == ["flash-linear-attention", "kernels"]
-    assert slow_kernels(linear(tmp_path, nested=True)) == ["flash-linear-attention", "kernels"]
-    assert "pip install flash-linear-attention kernels" in slow_kernels_line(slow_kernels(linear(tmp_path)))
-    # Only what is missing: causal-conv1d's own package, or kernels (which
-    # fetches it prebuilt); nothing for a model without such layers, on a
+    assert slow_kernels(linear(tmp_path)) == ["flash-linear-attention", "causal-conv1d"]
+    assert slow_kernels(linear(tmp_path, nested=True)) == ["flash-linear-attention", "causal-conv1d"]
+    assert "pip install flash-linear-attention causal-conv1d" in slow_kernels_line(slow_kernels(linear(tmp_path)))
+    # Only what is missing; nothing for a model without such layers, on a
     # Mac (MLX has its own), or for an unreadable config.
-    monkeypatch.setattr(quantized.importlib.util, "find_spec", lambda name: name if name == "causal_conv1d" else None)
-    assert slow_kernels(linear(tmp_path)) == ["flash-linear-attention"]
-    monkeypatch.setattr(quantized.importlib.util, "find_spec", lambda name: name if name == "kernels" else None)
-    assert slow_kernels(linear(tmp_path)) == ["flash-linear-attention"]
+    monkeypatch.setattr(quantized.importlib.util, "find_spec", lambda name: name if name == "fla" else None)
+    assert slow_kernels(linear(tmp_path)) == ["causal-conv1d"]
     assert slow_kernels(checkpoint(tmp_path)) == []
     assert slow_kernels(tmp_path / "missing") == []
     monkeypatch.setattr(quantized.sys, "platform", "darwin")

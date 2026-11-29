@@ -38,19 +38,18 @@ def missing_packages(model_dir):
 
 
 # A model with linear-attention layers (Qwen3.5, Qwen3.8, Qwen3-Next) trains
-# and answers on PyTorch's reference path without fast kernels: a Deep
-# Dream's check ran over an hour with no progress, generation at 0.75 to 4
-# tokens a second (Qwen3.8-27B, RTX PRO 6000, #337). transformers takes each
-# kernel from its package, or from the Hugging Face kernel hub when `kernels`
-# is installed (a prebuilt causal-conv1d: its own package builds from source
-# and failed against torch built for CUDA 13.2). (module, what to install).
-FAST_KERNELS = (("fla", "flash-linear-attention"), ("causal_conv1d", "kernels"))
+# and answers on PyTorch's reference path without these: a Deep Dream's check
+# ran over an hour with no progress, generation at 0.75 to 4 tokens a second
+# (Qwen3.8-27B, RTX PRO 6000, #337). transformers names the missing one
+# ("falling back to its reference PyTorch implementation"), also with the
+# `kernels` package installed. (module to import, what to install).
+FAST_KERNELS = (("fla", "flash-linear-attention"), ("causal_conv1d", "causal-conv1d"))
 
 
 def slow_kernels(model_dir):
-    """What to install so this model's linear-attention layers run on fast
-    kernels, or []: also for a model without such layers, on a Mac (MLX has
-    its own), or when its config cannot be read."""
+    """What to install so this model's linear-attention layers run on the
+    fast kernels, or []: also for a model without such layers, on a Mac
+    (MLX has its own), or when its config cannot be read."""
     if sys.platform == "darwin":
         return []
     try:
@@ -66,5 +65,4 @@ def slow_kernels(model_dir):
     )
     if not linear:
         return []
-    found = importlib.util.find_spec
-    return [need for module, need in FAST_KERNELS if not found(module) and not (need == "kernels" and found("kernels"))]
+    return [need for module, need in FAST_KERNELS if not importlib.util.find_spec(module)]
