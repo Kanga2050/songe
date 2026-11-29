@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import httpx
 
+from songe.api import FEATURES
 from songe.config import Config
 from songe.log import Store
 from songe.models import registry
@@ -63,14 +64,16 @@ async def test_an_unconfigured_songe_sets_itself_up_once_and_restarts(tmp_path):
         bad = await client.post("/api/v2/setup", json={"model_path": str(model), "engine": "ollama",
                                                        "project_id": "atlas"})
         done = await client.post("/api/v2/setup", json={"model_path": str(model), "engine": "vllm",
-                                                        "project_id": "atlas"})
+                                                        "project_id": "atlas", "label": "Atlas API"})
         await asyncio.sleep(0.7)
-    assert state["setup_required"] is True and state["features"]["setup"] is True
+    # The same features as the configured service: a client checks them before it sets up.
+    assert state["setup_required"] is True and state["features"] == FEATURES
     assert other.status_code == 503 and other.json()["code"] == "setup_required"
     assert bad.status_code == 400 and len(ran) == 1
     assert done.status_code == 202 and done.json()["status"] == "starting"
     # songe init for the client: no agent settings, no login service.
     assert "--for-client" in ran[0] and ran[0][ran[0].index("--upstream") + 1] == "vllm"
+    assert "--name" not in ran[0]  # the label names the project, not the model
     assert restarted == [1]
     # The configured service registers the project once its model is known.
     store = Store(root)

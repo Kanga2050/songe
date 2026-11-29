@@ -79,12 +79,12 @@ def add_to_configured(config, store, payload):
     return answer(config, project, label, "ready")
 
 
-def init_command(root, path, engine, label):
-    command = [
+def init_command(root, path, engine):
+    # The label names the client's project, not the model: the model keeps its own name.
+    return [
         sys.executable, "-m", "songe", "--data-dir", str(root), "init", "--yes",
         "--for-client", "--model", str(path), "--upstream", engine,
     ]
-    return command + (["--name", label] if label else [])
 
 
 def first_setup(root, payload, run=subprocess.run):
@@ -94,7 +94,7 @@ def first_setup(root, payload, run=subprocess.run):
     from .log import Store
 
     path, engine, project, label = parse(payload)
-    done = run(init_command(root, path, engine, label), capture_output=True, text=True)
+    done = run(init_command(root, path, engine), capture_output=True, text=True)
     if done.returncode:
         why = (done.stderr or done.stdout or "").strip().splitlines()
         raise RuntimeError(why[-1] if why else f"songe init exited {done.returncode}")
@@ -134,7 +134,7 @@ def setup_app(root, restart=restart, run=subprocess.run):
     from starlette.routing import Route
 
     from . import __version__
-    from .api import guard, json_object
+    from .api import FEATURES, guard, json_object
 
     lock = asyncio.Lock()
 
@@ -149,7 +149,7 @@ def setup_app(root, restart=restart, run=subprocess.run):
                 "setup_required": True,
                 "model": None,
                 "service_version": __version__,
-                "features": {"setup": True, "project_scope": True},
+                "features": dict(FEATURES),
             },
             headers={"Cache-Control": "no-store"},
         )

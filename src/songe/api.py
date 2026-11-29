@@ -84,6 +84,10 @@ def model_scope(store, model, project=None):
     return store.scoped(row["id"] if row else model, project or named)
 
 
+# What this service offers a client; the same before and after setup (setup.setup_app).
+FEATURES = {"project_scope": True, "setup": True}
+
+
 class UnknownVersion(ValueError):
     code = "unknown_version"
 
@@ -727,7 +731,7 @@ def api_routes(config, store, scheduler=None, *, release=None):
                     "requests_in_flight": sum(scheduler.in_flight.values())
                     if scheduler
                     else 0,
-                    "features": {"project_scope": True, "setup": True},
+                    "features": dict(FEATURES),
                     **release,
                 },
                 headers={"Cache-Control": "no-store"},
