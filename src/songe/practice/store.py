@@ -298,7 +298,7 @@ async def like_messages(reader, request, count, answer="", written=()):
     written: messages of earlier rounds, which the writer is told not to
     repeat."""
     earlier = [t for t in written if t][-LIKE_BATCH * 2:]
-    seen, messages = {t.lower() for t in earlier}, []
+    seen, messages = set(), []
     for _ in range(-(-count // LIKE_BATCH) + 1):
         n = min(LIKE_BATCH, count - len(messages))
         if n <= 0:
@@ -511,7 +511,7 @@ async def write_contrast(store, reader, todo, deadline):
             logger.warning("contrast_failed %s: %s: %s", signal["id"], type(exc).__name__, exc)
             continue
 
-        async def one(n, text):
+        async def one(n, text, signal=signal):
             row = {
                 "id": f"{signal['id']}#c{n}",
                 "signal_id": signal["id"],
