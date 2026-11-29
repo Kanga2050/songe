@@ -67,10 +67,10 @@ brew install pipx                                  # pipx on macOS (Debian/Ubunt
 Both give Songe its own environment in a lasting place, which its
 background service needs.
 
-**NVIDIA or AMD GPU (Linux, Windows):** install as above. `songe init` finds
-the GPU, shows the PyTorch install it needs (the CUDA wheel matching your
-driver, or the ROCm wheel matching `/opt/rocm`) and installs it in Songe's own
-environment. Installing into your own environment instead: put `torch` from
+**NVIDIA (Linux, Windows) or AMD (ROCm: Linux):** install as above. `songe
+init` finds the GPU, shows the PyTorch install it needs (the CUDA wheel
+matching your driver, or the ROCm wheel matching `/opt/rocm`) and installs it
+in Songe's own environment. Installing into your own environment instead: put `torch` from
 the PyTorch index for your machine first, then `pip install 'songe[cuda]'` or
 `'songe[rocm]'` ([docs/RELEASING.md](docs/RELEASING.md#accelerator-installation)).
 
