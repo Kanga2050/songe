@@ -774,6 +774,21 @@ def init_learning_line(learner=None, skipped=None):
     return f"auto-dream with {learner} · starts when idle · skipped {why}"
 
 
+def torch_missing_line(kind):
+    """`songe doctor`: a GPU Songe could train on, but no PyTorch for it."""
+    gpu = {"cuda": "NVIDIA", "rocm": "AMD"}[kind]
+    return (f"Training: {gpu} GPU found, PyTorch missing, so nothing learns"
+            " · fix: songe init (downloads the training runtime)")
+
+
+# `songe doctor`: Songe starts llama-server itself, and cannot find it.
+LLAMA_SERVER_MISSING = (
+    "llama-server: not found, so every request fails · install llama.cpp"
+    " (brew install llama.cpp, or a release from"
+    " https://github.com/ggml-org/llama.cpp/releases) so llama-server is on PATH"
+)
+
+
 def missing_packages_wait(requirements):
     """A quantized model that cannot train until packages are installed."""
     quoted = " ".join(f'"{r}"' for r in requirements)

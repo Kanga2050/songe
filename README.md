@@ -24,13 +24,15 @@
 </p>
 
 Songe is a training engine for the model you already run locally. It sits
-between your agent and your model server as an OpenAI-compatible proxy, logs
-how each of the model's actions turned out, and fine-tunes a LoRA adapter on
-those lessons while the agent is idle. A new version is served only if it
-does clearly better than the one in use, and everything stays on your machine
-unless you enable the optional cloud learning.
+between your agent and your model server as an OpenAI-compatible proxy and
+records what happened. While the agent is idle, it fine-tunes a LoRA adapter
+for your model: conversations → lessons → practice scenes → LoRA trained by
+self-distillation → check on your own conversations → served only if better
+than the version in use. vLLM, llama.cpp and mlx-lm load the adapter beside
+the base model; LM Studio and Ollama get a merged copy. Everything stays on
+your machine unless you enable the optional cloud learning.
 
-Training requires Apple Silicon (MLX) or an NVIDIA or AMD GPU (PyTorch);
+Training requires an NVIDIA or AMD GPU (PyTorch) or Apple Silicon (MLX);
 without one, Songe proxies and records only.
 
 ## ✨ Highlights
@@ -143,6 +145,8 @@ base_url = "http://127.0.0.1:7613/v1"
 | Does | adds the preferences you stated or showed to the model's instructions | writes practice from your lessons and fine-tunes a LoRA adapter on it |
 | You see | each new preference, with a before/after where the answer changes | why the new version was or was not used |
 | Undo | undo the Quick Dream, or remove one preference | go back to any earlier version |
+
+One lesson followed through a real run, from correction to the answers afterwards: [docs/EXAMPLE.md](docs/EXAMPLE.md).
 
 With **auto-dream** on, Dreams start when your agent has been quiet for a
 while. Or press **Dream** in the dashboard (`songe open`). A Dream never just
