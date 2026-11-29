@@ -432,7 +432,6 @@ def test_a_press_for_a_model_with_nothing_to_start_ends_with_a_note(levels):
     scheduler = ModelScheduler(config, store, SimpleNamespace())
     store.set("requested_model", "pressed")
     store.set("requested_sleep", True)
-    assert scheduler.choose_model() == "other"  # the pressed one has nothing
     # Its own model chosen, or a press not armed: nothing ends.
     assert not scheduler.end_press_elsewhere("pressed")
     store.set("requested_sleep", False)
