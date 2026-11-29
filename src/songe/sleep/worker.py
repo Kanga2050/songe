@@ -187,6 +187,15 @@ def verify_work(work, store, night):
         raise StorageWait(f"Learning work is unavailable or no longer owned: {work}")
 
 
+def check_time(record):
+    """Add the time since this slice's check began to the Dream's check time."""
+    began = record.pop("check_began", None)
+    if isinstance(began, (int, float)):
+        record["check_seconds"] = record.get("check_seconds", 0) + max(
+            0, time.time() - began
+        )
+
+
 def run(
     config,
     store,
@@ -849,8 +858,10 @@ def run(
             # 50 min instead of ~26). Agent activity, pause and the memory
             # guard still stop it at once (signals and state checks).
             deadline = float("inf")
-        # When the check began (kept over slices): the report's check time.
-        record.setdefault("check_started_at", time.time())
+        # The report's check time: summed over the slices the check runs in
+        # (a check stopped by the user's activity resumes later; the wait
+        # between is not check time).
+        record["check_began"] = time.time()
         store.night(night, phase="check", progress=0.7, record=record)
         # A slice short on memory waits here, with training kept, instead of
         # scoring a subset: results stay comparable and a finished gate stays
@@ -1469,6 +1480,7 @@ def run(
                     logging.getLogger("songe").warning("learned_unavailable %s: %s", type(exc).__name__, exc)
                     record["learned_error"] = type(exc).__name__
                 store.night(night, record=record)
+        check_time(record)
         record.update(decision.dict())
         change = decision.heldout_change
         store.event(
@@ -1556,12 +1568,14 @@ def run(
         store.set("disk_wait", str(exc))
         if night is not None:
             record[reason_key] = str(exc)
+            check_time(record)
             store.night(night, status="interrupted", record=record)
         return {"reason": str(exc)}
     except (Interrupted, OversizedStep) as exc:
         interrupted_by = interrupted_by or str(exc) or "activity"
         if night is not None:
             record[reason_key] = interrupted_by
+            check_time(record)
             store.night(night, status="interrupted", record=record)
         return {"interrupted": True}
     except BaseException as exc:
@@ -1577,6 +1591,7 @@ def run(
             # and resumes when there is room.
             if night is not None:
                 record[reason_key] = "Waiting for memory"
+                check_time(record)
                 store.night(night, status="interrupted", record=record)
             raise
 

@@ -731,8 +731,8 @@ status lines.
   "strength": "1.0", "basis": "alone" | "served", "retired": 1,
   "habits": [{"lesson": "Use uv.", "before": 0, "after": 2, "of": 2, "retired": true,
               "said": "no, not pip. we use uv in this repo" | null}],  // the user's words it came from
-  "times": {"train": 2460.4 | null, "check": 720.0 | null},  // seconds: record.consolidate_seconds;
-                                  // record.ended_at - record.check_started_at
+  "times": {"train": 2460.4 | null, "check": 720.0 | null},  // seconds: record.consolidate_seconds,
+                                  // record.check_seconds (each summed over slices)
   "refused": [{"strength": "1.0", "reason": "drift_limit" | "worse" | "not_learned" | "not_better" | Result.reason,
                "better": 1, "worse": 6, "drift": 0.052, "limit": 0.05}],  // each strength refused
   "drift": {"strength": "1.0", "drift": 0.021, "limit": 0.05} | null  // the reported strength's

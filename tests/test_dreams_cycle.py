@@ -199,13 +199,22 @@ def test_a_new_learning_window_starts_without_rejected_scenes(dreams):
     assert learner.get("practice_revisions") is None and learner.get(practice_pool.REJECTED) is None
 
 
-def test_a_dream_records_when_its_check_began(dreams):
-    """The report's check time is from this stored time to the end."""
+def test_a_dreams_check_time_counts_only_the_slices_it_ran_in(dreams, monkeypatch):
+    """The report's check time: a check stopped by the user's activity and
+    resumed hours later must not count the hours between."""
     config, store = dreams
     worker.run(config, store)
     record = store.nights()[-1]["record"]
-    assert record["started_at"] <= record["check_started_at"] <= record["ended_at"]
+    assert record["check_seconds"] >= 0 and "check_began" not in record
     assert record["consolidate_seconds"] >= 0
+    clock = iter([1000.0, 1060.0, 9000.0, 9030.0])
+    monkeypatch.setattr(worker.time, "time", lambda: next(clock))
+    record = {}
+    record["check_began"] = worker.time.time()  # first slice: 60 s, then stopped
+    worker.check_time(record)
+    record["check_began"] = worker.time.time()  # resumed hours later: 30 s
+    worker.check_time(record)
+    assert record == {"check_seconds": 90.0}
 
 
 def test_the_cycle_records_which_drift_measure_gated(dreams):
@@ -1476,7 +1485,7 @@ def test_a_deep_dreams_report_says_per_habit_before_and_after_and_why_it_was_ref
     record = {"wake_scale": 1.0, "learned": [{"id": "l1", "text": "Use uv.", "signals": ["uv"], "learned": True}],
               "scale_evaluations": {"1.0": {"accepted": True, "reason": "Held-out improvement passed all checks",
                                             "general_drift": 0.02, "judged": rows}},
-              "consolidate_seconds": 2460.4, "check_started_at": 1000.0, "ended_at": 1720.0}
+              "consolidate_seconds": 2460.4, "check_seconds": 720.0}
     report = dream_report(record, store, 0.05)
     assert report["basis"] == "alone" and report["refused"] == [] and report["retired"] == 1
     # An adopted Dream shows its drift from the original too (it showed only
@@ -1492,8 +1501,8 @@ def test_a_deep_dreams_report_says_per_habit_before_and_after_and_why_it_was_ref
         "  0/2 → 2/2   Use uv. · note retired",
         f"  {'':<11} said \"no, not pip. we use uv in this repo\"",
     ]
-    # A Dream from before check_started_at was kept: training time alone.
-    del record["check_started_at"]
+    # A Dream from before check_seconds was kept: training time alone.
+    del record["check_seconds"]
     assert report_lines(dream_report(record, store, 0.05))[1] == "train 41m"
     # Drift not measured: no line, nothing made up.
     del record["scale_evaluations"]["1.0"]["general_drift"]

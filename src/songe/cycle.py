@@ -333,14 +333,11 @@ def dream_report(record, store, drift_limit):
         else None
     )
     # Training and check time, from what the record stores: the seconds spent
-    # training (summed over slices), and the check from its start to the end.
-    train = record.get("consolidate_seconds")
-    begun, ended = record.get("check_started_at"), record.get("ended_at")
+    # training and checking, each summed over the slices they ran in.
     times = {
-        "train": train if isinstance(train, (int, float)) else None,
-        "check": ended - begun
-        if isinstance(begun, (int, float)) and isinstance(ended, (int, float)) and ended >= begun
-        else None,
+        k: v if isinstance(v, (int, float)) else None
+        for k, v in (("train", record.get("consolidate_seconds")),
+                     ("check", record.get("check_seconds")))
     }
     return {"strength": strength, "basis": "alone" if alone else "served", "habits": habits,
             "retired": sum(h["retired"] for h in habits), "refused": refused, "drift": drift,
