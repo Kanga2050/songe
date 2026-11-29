@@ -2,7 +2,7 @@
   <a href="https://souslabs.ai"><img src="https://souslabs.ai/assets/songe-banner-v1.gif" alt="Songe: a bed on the moon, and the command pip install songe"></a>
 </p>
 
-<h3 align="center">A training engine for your local model, using your idle compute.</h3>
+<h3 align="center">A training engine for your local model, on your own GPU while you are away.</h3>
 
 <p align="center">
   <a href="#-install">Install</a> •
@@ -180,7 +180,7 @@ once, and trains on what fits. See [DESIGN.md](DESIGN.md).
 | `songe sleep` | start a Deep Dream now |
 | `songe undo MODEL` | go back one version |
 | `songe pause` / `songe resume` | stop and restart learning |
-| `songe cloud on\|off\|status\|test` | optional: let Dreams ask a cloud model you choose |
+| `songe cloud on\|off\|status\|test` | optional: set up a cloud model you choose (redacted, budgeted); no Dream step calls it yet |
 | `songe doctor` | check the setup |
 | `songe forget` | delete recorded conversations (learned versions stay) |
 | `songe uninstall` | stop the service and restore your agent settings |

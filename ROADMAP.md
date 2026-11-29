@@ -33,11 +33,13 @@ welcome as [issues](https://github.com/sous-labs/songe/issues).
 
 ## Not planned
 
-- Sending your conversations or learned versions anywhere. Learning stays on
-  your machine.
+- Sending your conversations or learned versions anywhere. Training stays on
+  your machine. The one exception is opt-in: `songe cloud on` (off by default)
+  sets up a cloud model you choose, which may only get redacted text within a
+  nightly budget.
 - Running your tools or touching your files. Songe reads what already
   happened; any practice it runs happens in an isolated sandbox.
 - A chat interface of its own. Songe works behind the agents you already use.
-- Accounts, telemetry or cloud training.
+- Accounts, telemetry, or training in the cloud.
 
 How it works today: [README](README.md) and [DESIGN.md](DESIGN.md).
