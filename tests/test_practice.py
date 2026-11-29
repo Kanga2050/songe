@@ -445,6 +445,7 @@ def test_a_server_that_ignores_the_reasoning_switches_is_given_more_room(store, 
     assert writer.how == [(None, 384)] * 2 + [(False, 384)] * 2 + [(None, 384 + 2048)] * 6
     # A reply that is still empty with all that room is a scene the note did not change.
     writer = Reasoner(switch=False)
+    writer.messages = ["How do I add scipy to this environment?"]
     monkeypatch.setattr("songe.practice.checks.HOW_ASKED", ({}, {"think": False}))
     rows = chat_written(store, monkeypatch, writer, variants=(4,))
     assert rows[-1]["drop"] == "changes" and rows[-1]["id"].endswith("#v4")
