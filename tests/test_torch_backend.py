@@ -28,6 +28,18 @@ def backend(tmp_path, request):
     return TorchBackend(config)
 
 
+def sharpen(backend, scale=30.0):
+    """Make the random model's answer depend on its prompt.
+
+    Its logits are nearly uniform, so student and teacher divergences are
+    about 1e-5: float32 rounding alone moves them by 2% between CPU kernels
+    (#309), and a comparison of two exact paths measured the kernels. A
+    larger output head makes them about 1e-2, where rounding is 1e-5 of it.
+    """
+    with torch.no_grad():
+        backend.model.get_output_embeddings().weight.mul_(scale)
+
+
 @pytest.fixture
 def step():
     return {
@@ -210,6 +222,7 @@ def test_checkpointed_chunk_gradient_matches_dense_response_only(
         top_k,
     )
     backend.config.vocab_clip = 1e-8  # binds on this random model's tiny divergences
+    sharpen(backend)
     y = [7, 8, 9]
     monkeypatch.setattr(backend, "sample", lambda *args, **kwargs: (y, "", None))
     student, teacher = paired_prompts(backend.tokenizer, step, backend.config)
@@ -246,7 +259,8 @@ def test_checkpointed_chunk_gradient_matches_dense_response_only(
             .mean()
             .item()
         )
-        assert backend.token_logprob(h, y) == pytest.approx(expected_logprob, abs=1e-6)
+        # A log-probability near -8 has float32 rounding of a few 1e-7.
+        assert backend.token_logprob(h, y) == pytest.approx(expected_logprob, rel=5e-7)
     # Unclipped divergences are nonnegative; the clip bounds only positive
     # per-vocabulary terms, so the clipped objective itself may dip below zero.
     backend.config.vocab_clip = 0.0
@@ -261,6 +275,7 @@ def test_frozen_prefix_keeps_the_exact_forward_with_a_short_gradient_window(
     assert backend.options.gradient_checkpointing
     if not checkpointing:
         backend.model.gradient_checkpointing_disable()
+    sharpen(backend)
     y = [7, 8, 9]
     monkeypatch.setattr(backend, "sample", lambda *args, **kwargs: (y, "", None))
     student, _ = paired_prompts(backend.tokenizer, step, backend.config)
