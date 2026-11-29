@@ -24,13 +24,15 @@
 </p>
 
 Songe is a training engine for the model you already run locally. It sits
-between your agent and your model server as an OpenAI-compatible proxy, logs
-how each of the model's actions turned out, and fine-tunes a LoRA adapter on
-those lessons while the agent is idle. A new version is served only if it
-does clearly better than the one in use, and everything stays on your machine
-unless you enable the optional cloud learning.
+between your agent and your model server as an OpenAI-compatible proxy and
+records what happened. While the agent is idle, it fine-tunes a LoRA adapter
+for your model: conversations → lessons → practice scenes → LoRA trained by
+self-distillation → check on your own conversations → served only if better
+than the version in use. vLLM, llama.cpp and mlx-lm load the adapter beside
+the base model; LM Studio and Ollama get a merged copy. Everything stays on
+your machine unless you enable the optional cloud learning.
 
-Training requires Apple Silicon (MLX) or an NVIDIA or AMD GPU (PyTorch);
+Training requires an NVIDIA or AMD GPU (PyTorch) or Apple Silicon (MLX);
 without one, Songe proxies and records only.
 
 ## ✨ Highlights
