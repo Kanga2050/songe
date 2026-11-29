@@ -185,6 +185,9 @@ once, and trains on what fits. See [DESIGN.md](DESIGN.md).
 | `songe forget` | delete recorded conversations (learned versions stay) |
 | `songe uninstall` | stop the service and restore your agent settings |
 
+A chat you don't want learned: send the header `X-Songe-Learn: off`, or put
+`#nolearn` in its system prompt or a message. It is answered but not recorded.
+
 <details>
 <summary>What it changes on your machine</summary>
 
