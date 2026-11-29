@@ -22,8 +22,12 @@ Defaults are in `src/songe/config.py`.
   fill the test set up to `min_heldout` (5).
 - At most 24 moments are judged per Dream (`MOMENTS`), every conversation or
   lesson getting one before any gets more.
-- With fewer than 5 test moments the Dream waits ("Waiting for held-out
-  experience").
+- A Deep Dream starts with one test moment (under `learning = "dreams"`,
+  `practice/pool.py` `dream_minimums`; `sleep/worker.py` waits only with
+  none). It trains, and the check then refuses the candidate while it has
+  fewer than `min_heldout` (5) measured moments ("Waiting for held-out
+  experience", `sleep/gate.py` `decide`), unless the judged moments already
+  refused it.
 
 ## Who answers
 

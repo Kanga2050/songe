@@ -82,7 +82,7 @@ Generating new practice tasks from lessons is not built; it waits until the basi
 ### 3.5 Gate (the check; details in [docs/CHECK.md](docs/CHECK.md))
 1. **Better:** at held-out moments of the user's own conversations (filled up to `min_heldout` with held-out practice), the version in use and the candidate each answer as the user would be served, and the original base, with no adapter, judges each answer on its own: does it do what the user's feedback (or the lesson) asks, yes or no. The candidate is used only if it wins more moments than it loses; ties count for neither. The KL to the hindsight-teacher is kept as a diagnostic, and decides only when the moments cannot be judged.
 2. **Not broken:** mean KL to the original base stays below `general_drift_limit`, on confirmed successes once there are enough, else on bundled general prompts; tool-call validity on held-out tool steps does not drop and empty answers do not rise (paired bootstrap over conversations); looping answers do not rise beyond the allowed count.
-3. **Enough data:** with fewer than `min_heldout` test moments, report "waiting for experience" instead.
+3. **Enough data:** under `learning = "dreams"` a Deep Dream starts and trains with one test moment; with fewer than `min_heldout` measured moments the check refuses the candidate ("Waiting for held-out experience").
 Where the server is given a merged copy, the merged model is measured again before it is used.
 
 ### 3.6 Diagnostic: does hindsight help this model at all?
