@@ -14,7 +14,8 @@ What changed in each release of Songe, from the pull requests merged into
   says so and keeps its notes (#278).
 - Deep Dream report: per habit, answers that followed it before and after,
   notes that left the prompt, and why a strength was refused, on the page and
-  in `songe status` (#287).
+  in `songe status` (#287); with every Dream's drift from the original
+  against its limit (#315).
 - Training: Qwen3.8-Flash-Next on a 32 GB card, experts packed to 4 bits in
   host RAM (#289); Inkling-2 Deep Dreams train (#239, #246); FP8 checkpoints
   load as stored (#280).
@@ -22,6 +23,9 @@ What changed in each release of Songe, from the pull requests merged into
   redacted and budgeted (#185). No Dream step calls it yet.
 - Agents: Aider (#92) and Continue (#282) in `songe init`; llama-swap as a
   llama.cpp source (#83).
+- `songe doctor` warns when a GPU has no PyTorch, and when llama.cpp needs a
+  `llama-server` that is not installed (#312); `songe sleep` says why nothing
+  can train (#316).
 - `songe status --training`: the resolved Deep Dream settings and where they
   come from (#127, #129).
 - Recordings: repeated parts stored once, kept under 2 GB, deleting only what
@@ -67,12 +71,21 @@ What changed in each release of Songe, from the pull requests merged into
   memory or tool results say so (#192, #210, #228, #251).
 - A model server's failure is explained in the 502 the agent gets (#229).
 
+### Docs
+- README: LoRA and the whole pipeline first (#321); installing on an NVIDIA
+  or AMD GPU, and `llama-server` for llama.cpp (#330).
+- New: how the check judges (`docs/CHECK.md`, #319), a FAQ (`docs/FAQ.md`,
+  #320), one lesson followed through a real run (`docs/EXAMPLE.md`, #326),
+  measured memory per card and what is tested (`docs/HARDWARE.md`, #327).
+
 ### Fixes
 - Streamed answers are no longer cut at U+2028, U+2029 or U+0085 (#303).
 - Scheduler: a failed probe is recorded as one; a tick that waited for the
   lock does not finish a child already finished (#304, #305).
 - A long tool call in the hindsight no longer cuts off the user's reply
   (#306).
+- Tests: the PyTorch gradient checks allow float32 rounding (#310, #328,
+  #332).
 
 ## 0.1.0a15 (2026-11-22)
 
