@@ -110,6 +110,8 @@ You need a model served locally, and an agent:
 | Agents | opencode and pi (set up for you); any OpenAI-compatible tool | opencode, pi |
 | Training | Apple Silicon (MLX); NVIDIA and AMD (PyTorch) | Apple Silicon, NVIDIA |
 
+Measured memory, Dream times and what is tested, untested or unsupported: [docs/HARDWARE.md](docs/HARDWARE.md).
+
 Machines without a GPU still serve and record, but do not train.
 Tried Songe on another setup? Share the result on the
 [testing board](https://github.com/sous-labs/songe/issues/15).
