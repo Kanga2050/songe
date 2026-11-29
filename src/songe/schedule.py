@@ -1994,10 +1994,12 @@ class ModelScheduler(Scheduler):
             # Reading and practice under way for this press: a restart in the
             # middle of it must not drop the Dream silently (see start).
             pressed.set("dream_preparing", True)
-        return {
-            "started": bool(reading) or wait is None,
-            "message": dream_message(reading=reading, unread=unread, wait=wait),
-        }
+        message = dream_message(reading=reading, unread=unread, wait=wait)
+        slow = await asyncio.to_thread(self.slow_kernels, model)
+        if slow:
+            logger.warning("slow_kernels %s: %s", model, slow)
+            message += " · " + slow
+        return {"started": bool(reading) or wait is None, "message": message}
 
     async def read_now(self, model=None):
         """Read unread replies now instead of after the quiet time. Returns
@@ -2342,6 +2344,15 @@ class ModelScheduler(Scheduler):
 
         needed = missing_packages(self.config_for(model).model)
         return missing_packages_wait(needed) if needed else None
+
+    def slow_kernels(self, model):
+        """What would make this model train and answer much faster, in a few
+        words; None when nothing is missing."""
+        from .backends.quantized import slow_kernels
+        from .wording import slow_kernels_line
+
+        needed = slow_kernels(self.config_for(model).model)
+        return slow_kernels_line(needed) if needed else None
 
     async def training_wait(self, model):
         """What this model's training waits on right now, in a few words; None

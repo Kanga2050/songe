@@ -804,6 +804,18 @@ LLAMA_SERVER_MISSING = (
 )
 
 
+def slow_kernels_line(requirements):
+    """`songe doctor` and a Deep Dream press: a model whose linear-attention
+    layers would run on the slow reference path (backends.quantized)."""
+    commands = []
+    if "flash-linear-attention" in requirements:
+        commands.append("pip install flash-linear-attention")
+    if "causal-conv1d" in requirements:
+        commands.append("pip install --no-build-isolation causal-conv1d")
+    return ("Speed: this model lacks fast linear-attention kernels, so a Deep Dream can take hours"
+            " · install in Songe's Python environment: " + "; ".join(commands))
+
+
 def missing_packages_wait(requirements):
     """A quantized model that cannot train until packages are installed."""
     quoted = " ".join(f'"{r}"' for r in requirements)
