@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import NAME
 from .config import training_fingerprint
+from .log import config_learner
 from .memory import (
     MEMORY_EXIT,
     GuardPolicy,
@@ -900,7 +901,7 @@ class Scheduler:
 
             collect_calibration(self.root, self.store)
             calibrated = (
-                Config.for_model(self.root, self.config.model_key)
+                Config.for_model(self.root, config_learner(self.config))
                 if self.config.model_key
                 else Config.load(self.root)
             )
@@ -953,7 +954,7 @@ class Scheduler:
         if (self.config.model_ref or {}).get("format") != "gguf":
             return
         learner = (
-            self.store.scoped(self.config.model_key)
+            self.store.scoped(config_learner(self.config))
             if self.config.model_key
             else self.store
         )
@@ -1370,7 +1371,7 @@ class Scheduler:
                     "--child",
                 ]
                 if self.config.model_key:
-                    argv += ["--model-key", self.config.model_key]
+                    argv += ["--model-key", config_learner(self.config)]
                 if not upgrade_calibration:
                     argv += ["--slice-seconds", str(seconds)]
                 if exporting:
@@ -1715,7 +1716,7 @@ class ModelScheduler(Scheduler):
 
         # Once per start: what was read from sessions that no longer exist
         # (merged into another, or found to be an agent's own call) goes.
-        for row in registry.entries(self.installation_store):
+        for row in registry.learners(self.installation_store):
             try:
                 learner = self.installation_store.scoped(row["id"])
                 self.recover_pressed(row["id"], learner)
@@ -1861,7 +1862,7 @@ class ModelScheduler(Scheduler):
 
         return [
             m
-            for m in summaries(self.installation_config, self.installation_store)
+            for m in summaries(self.installation_config, self.installation_store, every_learner=True)
             if m["id"] not in excluded
             and m["enabled"]
             and m["support"] != "unsupported"
@@ -2019,7 +2020,7 @@ class ModelScheduler(Scheduler):
         from .reading import store as reading
 
         waiting = 0
-        for row in registry.entries(self.installation_store):
+        for row in registry.learners(self.installation_store):
             if row["enabled"] and (model is None or row["id"] == model):
                 learner = self.installation_store.scoped(row["id"])
                 waiting += len(await asyncio.to_thread(reading.pending, learner))
@@ -2286,7 +2287,7 @@ class ModelScheduler(Scheduler):
 
         row = next(
             m
-            for m in summaries(self.installation_config, self.installation_store)
+            for m in summaries(self.installation_config, self.installation_store, every_learner=True)
             if m["id"] == model
         )
         if self.installation_store.get("paused", False):
@@ -2324,7 +2325,7 @@ class ModelScheduler(Scheduler):
 
         row = next(
             m
-            for m in summaries(self.installation_config, self.installation_store)
+            for m in summaries(self.installation_config, self.installation_store, every_learner=True)
             if m["id"] == model
         )
         config, store = self.config_for(model), self.installation_store.scoped(model)
@@ -3044,7 +3045,7 @@ class ModelScheduler(Scheduler):
             loaded = await self.loaded_identifiers()
             done = 0
             learner = None
-            for row in registry.entries(self.installation_store):
+            for row in registry.learners(self.installation_store):
                 if not row["enabled"] or (only and row["id"] != only):
                     continue
                 if not only and not registry.auto_dream(self.installation_store, row):
@@ -3243,7 +3244,7 @@ class ModelScheduler(Scheduler):
                             f"The model server did not answer practice for {minutes} min "
                             f"({type(exc).__name__}). Start it, then press Dream.")}
                         logger.warning("deep_dream_stopped %s: practice failed for %s min", learner.model_key, minutes)
-                        if self.installation_store.get("requested_model") == learner.model_key:
+                        if self.installation_store.get("requested_model") == learner.learner:
                             self.installation_store.set("requested_model", None)
                             self.installation_store.set("requested_sleep", False)
                         self.practice_failures, self.practice_failing_since = 0, None
@@ -3535,7 +3536,7 @@ class ModelScheduler(Scheduler):
             self.reason = "Reading your conversations"
             return
         await self.discover_models()
-        for row in registry.entries(self.installation_store):
+        for row in registry.learners(self.installation_store):
             scoped = self.installation_store.scoped(row["id"])
             if row["enabled"] and any(n["status"] == "ready" for n in scoped.nights()):
                 self.select(row["id"])
@@ -3561,7 +3562,7 @@ class ModelScheduler(Scheduler):
                     logger.warning("verdict_recheck_failed %s: %s", row["id"], exc)
         under_way = any(
             n["status"] in {"interrupted", "running", "ready"}
-            for row in registry.entries(self.installation_store)
+            for row in registry.learners(self.installation_store)
             for n in self.installation_store.scoped(row["id"]).nights()
         )
         model = await self.next_model()
