@@ -348,7 +348,11 @@ async def test_a_dream_warns_about_missing_linear_attention_kernels(learners, mo
     async def ready(model):
         return None
 
+    async def no_unread(model):
+        return 0, 0
+
     scheduler.training_wait = ready
+    scheduler.read_now = no_unread
     reply = await scheduler.dream("first")
     assert reply["started"] is True
     assert "flash-linear-attention" in reply["message"]
