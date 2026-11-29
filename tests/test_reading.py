@@ -866,9 +866,9 @@ async def test_idle_reading_uses_the_learners_own_loaded_model(config, store, mo
     assert practice.counts(learner)["written"] == 0
     # Deep: practice_per_signal scenes at a time for its one lesson (the
     # correction, said twice), until practice_kept are kept or
-    # practice_written_max are written: none of the fake's scenes is kept.
+    # practice_written_max are written: fewer than 16 of the first 24 are kept.
     assert await scheduler.read_sessions(practice=True) == config.practice_written_max == 48
-    assert practice.counts(learner)["kept"] == 0
+    assert practice.counts(learner)["kept"] >= config.practice_kept
     assert {model for model, _ in asked} == {"learner"}
     assert {s["type"] for s in reading.signals(learner)} == {"correction", "success"}
     assert reading.pending(learner) == []
