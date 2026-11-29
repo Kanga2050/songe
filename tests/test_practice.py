@@ -621,7 +621,7 @@ def test_a_lesson_short_of_kept_scenes_gets_more_rounds_up_to_the_most(store):
     practice_written_max."""
     rows, writer = short_of_kept(store)
     assert [r["variant"] for r in rows] == list(range(1, 10))
-    assert all(r["drop"] == "matters" for r in rows)
+    assert all(r["drop"] in {"matters", "built"} for r in rows)
     assert practice.wanted(store, 3, 2, 9) == []
     # Without the target, three are written, as before.
     assert practice.wanted(store, 3) == []
@@ -631,6 +631,21 @@ def test_rounds_stop_once_a_lesson_has_its_kept_scenes(store):
     rows, _ = short_of_kept(store, pick=None)
     assert len(rows) == 3 and all(r["drop"] is None for r in rows)
     assert practice.wanted(store, 3, 2, 9) == []
+
+
+def test_written_cap_can_be_smaller_than_the_round_size(store):
+    corrected_twice(store)
+    todo = practice.wanted(store, 24, kept=16, most=5)
+    assert todo and all(variants == [1, 2, 3, 4, 5] for _, variants in todo)
+
+
+def test_new_rounds_do_not_count_the_same_plain_request_again():
+    writer = Writer()
+    request = {"messages": [{"role": "user", "content": "Check this file"}]}
+    first = asyncio.run(practice.like_messages(writer, request, 3))
+    assert first
+    repeated = asyncio.run(practice.like_messages(writer, request, 3, written=first))
+    assert repeated == []
 
 
 class ContrastWriter(Writer):
