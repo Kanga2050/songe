@@ -971,12 +971,17 @@ def refused_line(row, words):
 
 def report_lines(report):
     """A Deep Dream's report as terminal lines: why it was refused (one line
-    per strength tried), then per habit the answers that followed it before
-    and after, and the notes that left."""
+    per strength tried), its drift from the original against the limit, then
+    per habit the answers that followed it before and after, and the notes
+    that left."""
     if not report:
         return []
     words = report_words()
     lines = [refused_line(row, words) for row in report.get("refused") or []]
+    drift = report.get("drift")
+    if drift:
+        lines.append(words["drift"].format(
+            strength=drift["strength"], drift=f"{drift['drift']:.3f}", limit=f"{drift['limit']:g}"))
     lines.append(words["title"].format(basis=words["basis"].get(report.get("basis"), report.get("basis"))))
     for habit in report.get("habits") or []:
         counts = words["habit"].format(**habit) if habit.get("of") else words["no_moment"]

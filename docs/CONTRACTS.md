@@ -731,7 +731,9 @@ status lines.
   "strength": "1.0", "basis": "alone" | "served", "retired": 1,
   "habits": [{"lesson": "Use uv.", "before": 0, "after": 2, "of": 2, "retired": true}],
   "refused": [{"strength": "1.0", "reason": "drift_limit" | "worse" | "not_learned" | "not_better" | Result.reason,
-               "better": 1, "worse": 6, "drift": 0.052, "limit": 0.05}]  // each strength refused
+               "better": 1, "worse": 6, "drift": 0.052, "limit": 0.05}],  // each strength refused
+  "drift": {"strength": "1.0", "drift": 0.021, "limit": 0.05} | null  // the reported strength's
+                                  // KL from the original on general prompts, when within the limit
 }
 
 // Example

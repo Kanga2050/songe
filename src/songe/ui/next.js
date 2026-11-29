@@ -527,6 +527,7 @@ function dreamReport(rep) {
     drift: x.drift != null ? x.drift.toFixed(3) : none, limit: x.limit ?? none, reason: W.reason[x.reason] || x.reason});
   return el('div', {class: 'rows report'},
     (rep.refused || []).map(x => el('p', {class: 'bad'}, refused(x))),
+    rep.drift ? el('p', {class: 'muted'}, fill(RP.drift, {...rep.drift, drift: rep.drift.drift.toFixed(3)})) : null,
     el('p', {class: 'muted'}, fill(RP.title, {basis: RP.basis[rep.basis] || rep.basis})),
     (rep.habits || []).map(h => el('div', {class: 'row'},
       el('span', {}, h.of ? fill(RP.habit, h) : none),

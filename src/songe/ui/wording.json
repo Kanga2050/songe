@@ -501,6 +501,7 @@
     "habit": "{before}/{of} → {after}/{of}",
     "no_moment": "–",
     "retired": "note retired",
+    "drift": "{strength} drift {drift} ≤ {limit}",
     "refused": {
       "drift_limit": "{strength} drift {drift} > {limit}",
       "worse": "{strength} worse as served: better {better}, worse {worse}",

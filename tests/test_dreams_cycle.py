@@ -1450,6 +1450,7 @@ def test_a_deep_dreams_report_says_per_habit_before_and_after_and_why_it_was_ref
     assert report_lines(report) == [
         "1.0 drift 0.052 > 0.05",
         "0.5 worse as served: better 1, worse 6",
+        "0.5 drift 0.019 ≤ 0.05",
         "habits as served · before → after",
         "  1/2 → 2/2   Use uv.",
         "  1/1 → 0/1   Use pnpm.",
@@ -1463,4 +1464,14 @@ def test_a_deep_dreams_report_says_per_habit_before_and_after_and_why_it_was_ref
                                             "general_drift": 0.02, "judged": rows}}}
     report = dream_report(record, store, 0.05)
     assert report["basis"] == "alone" and report["refused"] == [] and report["retired"] == 1
-    assert report_lines(report) == ["habits alone · before → after", "  0/2 → 2/2   Use uv. · note retired"]
+    # An adopted Dream shows its drift from the original too (it showed only
+    # for a strength refused for drift): many Dreams add up toward the limit.
+    assert report["drift"] == {"strength": "1.0", "drift": 0.02, "limit": 0.05}
+    assert report_lines(report) == [
+        "1.0 drift 0.020 ≤ 0.05",
+        "habits alone · before → after",
+        "  0/2 → 2/2   Use uv. · note retired",
+    ]
+    # Not measured: no line, nothing made up.
+    del record["scale_evaluations"]["1.0"]["general_drift"]
+    assert dream_report(record, store, 0.05)["drift"] is None

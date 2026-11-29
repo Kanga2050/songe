@@ -318,8 +318,18 @@ def dream_report(record, store, drift_limit):
             "worse": int(found.group(2)) if found else None,
             "drift": ev.get("general_drift"), "limit": drift_limit,
         })
+    # The reported strength's drift from the original model on general
+    # prompts, for every Dream (adopted ones too): many Dreams add up, and
+    # this is what nears the limit. Over it, the refused line says so.
+    value = scales[strength].get("general_drift")
+    drift = (
+        {"strength": strength, "drift": value, "limit": drift_limit}
+        if isinstance(value, (int, float)) and isinstance(drift_limit, (int, float))
+        and value <= drift_limit
+        else None
+    )
     return {"strength": strength, "basis": "alone" if alone else "served", "habits": habits,
-            "retired": sum(h["retired"] for h in habits), "refused": refused}
+            "retired": sum(h["retired"] for h in habits), "refused": refused, "drift": drift}
 
 
 def shown_examples(examples):
