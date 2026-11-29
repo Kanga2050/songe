@@ -291,7 +291,9 @@ def dream_report(record, store, drift_limit):
     rows = scales[strength].get("judged") or []
     alone = bool(rows) and all("alone_by" in r for r in rows)
     outcome, by = ("alone", "alone_by") if alone else ("outcome", "by")
-    session = {s["id"]: s.get("session") for s in signals(store)}
+    found = signals(store)
+    session = {s["id"]: s.get("session") for s in found}
+    said = {s["id"]: " ".join(str(s.get("text") or "").split()) for s in found}
     lessons = record.get("learned") or quick.active(store)
     habits = []
     for lesson in lessons:
@@ -304,6 +306,8 @@ def dream_report(record, store, drift_limit):
             "before": sum(r[outcome] == "loss" or r[by] == "both" for r in read),
             "after": sum(r[outcome] == "win" or r[by] == "both" for r in read),
             "retired": adopted is not None and bool(lesson.get("learned")),
+            # The user's words that counted as the correction (first signal).
+            "said": next((said[s] for s in sigs if said.get(s)), None),
         })
     refused = []
     for scale, ev in sorted(scales.items(), key=lambda kv: -float(kv[0])):
@@ -328,8 +332,19 @@ def dream_report(record, store, drift_limit):
         and value <= drift_limit
         else None
     )
+    # Training and check time, from what the record stores: the seconds spent
+    # training (summed over slices), and the check from its start to the end.
+    train = record.get("consolidate_seconds")
+    begun, ended = record.get("check_started_at"), record.get("ended_at")
+    times = {
+        "train": train if isinstance(train, (int, float)) else None,
+        "check": ended - begun
+        if isinstance(begun, (int, float)) and isinstance(ended, (int, float)) and ended >= begun
+        else None,
+    }
     return {"strength": strength, "basis": "alone" if alone else "served", "habits": habits,
-            "retired": sum(h["retired"] for h in habits), "refused": refused, "drift": drift}
+            "retired": sum(h["retired"] for h in habits), "refused": refused, "drift": drift,
+            "times": times}
 
 
 def shown_examples(examples):

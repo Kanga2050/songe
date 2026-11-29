@@ -1001,9 +1001,9 @@ def refused_line(row, words):
 
 def report_lines(report):
     """A Deep Dream's report as terminal lines: why it was refused (one line
-    per strength tried), its drift from the original against the limit, then
-    per habit the answers that followed it before and after, and the notes
-    that left."""
+    per strength tried), its drift from the original against the limit,
+    training and check time, then per habit the answers that followed it
+    before and after, the notes that left, and the user's words it came from."""
     if not report:
         return []
     words = report_words()
@@ -1012,6 +1012,10 @@ def report_lines(report):
     if drift:
         lines.append(words["drift"].format(
             strength=drift["strength"], drift=f"{drift['drift']:.3f}", limit=f"{drift['limit']:g}"))
+    times = [words[k].format(time=duration(v)) for k, v in (report.get("times") or {}).items()
+             if k in ("train", "check") and measured(v)]
+    if times:
+        lines.append(" · ".join(times))
     lines.append(words["title"].format(basis=words["basis"].get(report.get("basis"), report.get("basis"))))
     for habit in report.get("habits") or []:
         counts = words["habit"].format(**habit) if habit.get("of") else words["no_moment"]
@@ -1019,4 +1023,8 @@ def report_lines(report):
         lesson = " ".join(str(habit.get("lesson") or "").split())
         lesson = lesson if len(lesson) <= 80 else lesson[:79] + "…"
         lines.append(f"  {counts:<11} {lesson}{tail}")
+        said = " ".join(str(habit.get("said") or "").split())
+        if said:
+            said = said if len(said) <= 80 else said[:79] + "…"
+            lines.append(f"  {'':<11} {words['said'].format(said=said)}")
     return lines

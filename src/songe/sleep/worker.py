@@ -849,6 +849,8 @@ def run(
             # 50 min instead of ~26). Agent activity, pause and the memory
             # guard still stop it at once (signals and state checks).
             deadline = float("inf")
+        # When the check began (kept over slices): the report's check time.
+        record.setdefault("check_started_at", time.time())
         store.night(night, phase="check", progress=0.7, record=record)
         # A slice short on memory waits here, with training kept, instead of
         # scoring a subset: results stay comparable and a finished gate stays

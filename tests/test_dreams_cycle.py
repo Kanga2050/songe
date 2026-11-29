@@ -199,6 +199,15 @@ def test_a_new_learning_window_starts_without_rejected_scenes(dreams):
     assert learner.get("practice_revisions") is None and learner.get(practice_pool.REJECTED) is None
 
 
+def test_a_dream_records_when_its_check_began(dreams):
+    """The report's check time is from this stored time to the end."""
+    config, store = dreams
+    worker.run(config, store)
+    record = store.nights()[-1]["record"]
+    assert record["started_at"] <= record["check_started_at"] <= record["ended_at"]
+    assert record["consolidate_seconds"] >= 0
+
+
 def test_the_cycle_records_which_drift_measure_gated(dreams):
     config, store = dreams
     result = worker.run(config, store)
@@ -1419,10 +1428,13 @@ def test_a_deep_dreams_report_says_per_habit_before_and_after_and_why_it_was_ref
     from songe.cycle import dream_report
     from songe.wording import report_lines
 
-    for sid, session, lesson in (("uv", "c1", "Use uv."), ("pnpm", "c2", "Use pnpm."),
-                                 ("chef", "c3", "Start with Yes, chef.")):
+    for sid, session, lesson, text in (
+        ("uv", "c1", "Use uv.", "no, not pip. we use uv in this repo"),
+        ("pnpm", "c2", "Use pnpm.", "pnpm please, npm breaks the lockfile"),
+        ("chef", "c3", "Start with Yes, chef.", ""),
+    ):
         payload = {"id": sid, "session": session, "type": "correction", "source": "user",
-                   "lesson": lesson, "text": lesson, "exchanges": {"1": 1}, "revision": 1}
+                   "lesson": lesson, "text": text, "exchanges": {"1": 1}, "revision": 1}
         with store.connect() as db:
             db.execute("INSERT INTO signals VALUES (?,?,?,?,?,NULL)",
                        (sid, store.model_id, session, 1, json.dumps(payload)))
@@ -1453,7 +1465,9 @@ def test_a_deep_dreams_report_says_per_habit_before_and_after_and_why_it_was_ref
         "0.5 drift 0.019 ≤ 0.05",
         "habits as served · before → after",
         "  1/2 → 2/2   Use uv.",
+        f"  {'':<11} said \"no, not pip. we use uv in this repo\"",
         "  1/1 → 0/1   Use pnpm.",
+        f"  {'':<11} said \"pnpm please, npm breaks the lockfile\"",
         f"  {'–':<11} Start with Yes, chef.",
     ]
     # Adopted, with each version also judged without notes: counted alone,
@@ -1461,17 +1475,26 @@ def test_a_deep_dreams_report_says_per_habit_before_and_after_and_why_it_was_ref
     rows = [r | {"alone": "win", "alone_by": "judge"} for r in judged]
     record = {"wake_scale": 1.0, "learned": [{"id": "l1", "text": "Use uv.", "signals": ["uv"], "learned": True}],
               "scale_evaluations": {"1.0": {"accepted": True, "reason": "Held-out improvement passed all checks",
-                                            "general_drift": 0.02, "judged": rows}}}
+                                            "general_drift": 0.02, "judged": rows}},
+              "consolidate_seconds": 2460.4, "check_started_at": 1000.0, "ended_at": 1720.0}
     report = dream_report(record, store, 0.05)
     assert report["basis"] == "alone" and report["refused"] == [] and report["retired"] == 1
     # An adopted Dream shows its drift from the original too (it showed only
     # for a strength refused for drift): many Dreams add up toward the limit.
     assert report["drift"] == {"strength": "1.0", "drift": 0.02, "limit": 0.05}
+    # Training and check time apart (only the total "took" was shown), from
+    # the times the record stores.
+    assert report["times"] == {"train": 2460.4, "check": 720.0}
     assert report_lines(report) == [
         "1.0 drift 0.020 ≤ 0.05",
+        "train 41m · check 12m",
         "habits alone · before → after",
         "  0/2 → 2/2   Use uv. · note retired",
+        f"  {'':<11} said \"no, not pip. we use uv in this repo\"",
     ]
-    # Not measured: no line, nothing made up.
+    # A Dream from before check_started_at was kept: training time alone.
+    del record["check_started_at"]
+    assert report_lines(dream_report(record, store, 0.05))[1] == "train 41m"
+    # Drift not measured: no line, nothing made up.
     del record["scale_evaluations"]["1.0"]["general_drift"]
     assert dream_report(record, store, 0.05)["drift"] is None

@@ -502,6 +502,9 @@
     "no_moment": "–",
     "retired": "note retired",
     "drift": "{strength} drift {drift} ≤ {limit}",
+    "train": "train {time}",
+    "check": "check {time}",
+    "said": "said \"{said}\"",
     "refused": {
       "drift_limit": "{strength} drift {drift} > {limit}",
       "worse": "{strength} worse as served: better {better}, worse {worse}",
