@@ -597,9 +597,11 @@ def initialize(args, root):
             if config.upstream == "vllm" and not config.server_command and getattr(args, "for_client", False):
                 # No server running: Songe's own vLLM serves the chosen weights
                 # and Songe's adapters (rank as trained).
+                from .setup import vllm_tool_flags
+
                 config.server_command = [
                     shutil.which("vllm") or "vllm", "serve", str(ref.path),
-                    "--max-lora-rank", str(config.rank),
+                    "--max-lora-rank", str(config.rank), *vllm_tool_flags(ref.path),
                 ]
             provision_endpoint(config)
     v2 = False

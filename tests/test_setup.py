@@ -10,7 +10,7 @@ from songe.config import Config
 from songe.log import Store
 from songe.models import registry
 from songe.proxy import create_app
-from songe.setup import register_pending, setup_app
+from songe.setup import register_pending, setup_app, vllm_tool_flags
 
 
 def client_of(app):
@@ -81,3 +81,12 @@ async def test_an_unconfigured_songe_sets_itself_up_once_and_restarts(tmp_path):
     register_pending(store)
     assert store.get("projects") == {registry.resolve(store): ["atlas"]}
     assert store.get("pending_projects") is None
+
+
+def test_songes_own_vllm_serves_tool_calls_for_the_models_format(tmp_path):
+    qwen, other = tmp_path / "qwen", tmp_path / "other"
+    qwen.mkdir(), other.mkdir()
+    (qwen / "config.json").write_text('{"model_type": "qwen3_5"}')
+    flags = vllm_tool_flags(qwen)
+    assert flags[:3] == ["--enable-auto-tool-choice", "--tool-call-parser", "qwen3_xml"]
+    assert vllm_tool_flags(other) == ["--enable-auto-tool-choice", "--tool-call-parser", "hermes"]

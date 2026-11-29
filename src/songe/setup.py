@@ -79,6 +79,26 @@ def add_to_configured(config, store, payload):
     return answer(config, project, label, "ready")
 
 
+# vLLM answers a coding agent's tool calls only with a parser for the model's
+# format (live: pi's first request, "auto tool choice requires
+# --enable-auto-tool-choice and --tool-call-parser"). By config.json model_type.
+TOOL_PARSERS = (("qwen3", "qwen3_xml", "qwen3"), ("inkling", "inkling", "inkling"))
+
+
+def vllm_tool_flags(path):
+    """The flags Songe's own vLLM needs to serve tool calls for these weights."""
+    import json
+
+    try:
+        kind = json.loads((Path(path) / "config.json").read_text()).get("model_type") or ""
+    except (OSError, ValueError):
+        kind = ""
+    for prefix, tools, reasoning in TOOL_PARSERS:
+        if kind.startswith(prefix):
+            return ["--enable-auto-tool-choice", "--tool-call-parser", tools, "--reasoning-parser", reasoning]
+    return ["--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
+
+
 def init_command(root, path, engine):
     # The label names the client's project, not the model: the model keeps its own name.
     return [
