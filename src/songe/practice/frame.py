@@ -302,6 +302,21 @@ def add_step(messages, problems, ws, tools, names, step, label, may_fail=False):
     given = step.get("args") or {}
     if isinstance(given, list):  # name/value pairs
         given = {a.get("name"): a.get("value") for a in given}
+    given = dict(given)
+    raw = given.pop("json", None)
+    if raw not in (None, ""):
+        # Any other tool's arguments, as one JSON object (a mail agent's
+        # archive(id, folder)): taken as the tool's schema types them.
+        try:
+            extra = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            extra = None
+        if not isinstance(extra, dict):
+            problems.append(f"{label}: {name}.json is not a JSON object")
+            extra = {}
+        for key, value in extra.items():
+            if key in props:
+                args[key] = value
     for key, value in given.items():
         if value in (None, ""):
             continue
