@@ -129,6 +129,8 @@ def extract(exchanges, public_model=None, *, prefixes=None, steps=None, unlinked
     conversation of its own, so it is read; its steps, and every step after
     them, are retired (UNLINKED), so they are never trained or tested.
     """
+    from .reading.timeline import kind_of
+
     prefixes = {} if prefixes is None else prefixes
     steps = {} if steps is None else steps
     for row in exchanges:
@@ -143,6 +145,10 @@ def extract(exchanges, public_model=None, *, prefixes=None, steps=None, unlinked
             continue
         messages = req.get("messages", [])
         if not messages or not isinstance(resp, dict):
+            continue
+        # A chat client's own request (a title, a summary of the chat): not a
+        # step, and not what followed the last answer.
+        if kind_of(req) == "client":
             continue
         choices = resp.get("choices", [])
         if len(choices) != 1 or not isinstance(choices[0].get("message"), dict):

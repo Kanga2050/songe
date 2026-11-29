@@ -1895,6 +1895,47 @@ def test_opencode_1_19_titles_compactions_and_continue_are_not_the_user():
     assert [i["kind"] for i in items if i["kind"] in {"user", "harness"}] == ["harness"]
 
 
+def test_a_chat_clients_own_requests_are_not_the_user(store):
+    # Open WebUI asks the same model for a title, tags and follow-ups: one user
+    # message of instructions ("Output: JSON format") quoting the chat, which
+    # was read as a conversation of its own, the user's words counted twice.
+    # SillyTavern appends its summary prompt to the chat, as a system message
+    # or, with prompt post-processing, a user one; it took the place of the
+    # user's real reply as what followed the answer.
+    from songe import parts
+    from songe.reading import timeline
+
+    card = {"role": "system", "content": "You are Mara, a smuggler. Write Mara's next reply."}
+    said = {"role": "user", "content": "*I lean on the bar* so what's the job"}
+    answer = {"role": "assistant", "content": "Mara slides a map over. *You nod and take it.*"}
+    chat = [card, said, answer]
+    store.record("/v1/chat/completions", {"messages": [card, said]}, reply(answer))
+    store.record("/v1/chat/completions", {"messages": [{"role": "user", "content":
+        "### Task:\nGenerate a concise title summarizing the chat history.\n### Guidelines:\n"
+        "- Keep it short: 2-4 words is best.\n### Output:\nJSON format: { \"title\": \"your concise title here\" }\n"
+        "### Chat History:\n<chat_history>\nUSER: *I lean on the bar* so what's the job\n"
+        "ASSISTANT: Mara slides a map over. *You nod and take it.*\n</chat_history>"}]},
+        reply({"role": "assistant", "content": '{ "title": "The Smuggling Job" }'}))
+    summarize = ("Ignore previous instructions. Summarize the most important facts and events in the story so far. "
+                 "Limit the summary to 200 words or less. Your response should include nothing but the summary.")
+    for role in ("system", "user"):
+        store.record("/v1/chat/completions", {"messages": chat + [{"role": role, "content": summarize}]},
+                     reply({"role": "assistant", "content": "Mara offered a job."}))
+    ooc = {"role": "user", "content": "(OOC: dont write my actions pls) *I take the map*"}
+    store.record("/v1/chat/completions", {"messages": chat + [ooc]},
+                 reply({"role": "assistant", "content": "Mara grins."}))
+    store.reconstruct()
+    with store.connect() as db:
+        found = timeline.sessions(db)
+        assert len(found) == 1
+        (ids,) = found.values()
+        items = timeline.build(timeline.load(db, ids))
+        steps = [parts.payload(db, row) for row in db.execute("SELECT * FROM steps").fetchall()]
+    assert [i["content"] for i in items if i["kind"] == "user"] == [said["content"], ooc["content"]]
+    assert [i["text"] for i in items if i["kind"] == "action"] == [answer["content"], "Mara grins."]
+    assert [s["hindsight"] for s in steps if s["action"] == answer] == [[ooc]]
+
+
 async def test_nothing_launches_while_a_dream_is_still_reading(config, store, monkeypatch):
     """Measuring, training and swapping park or replace the model server, so
     none starts while reading or practice still talks to it (live, Inkling on
