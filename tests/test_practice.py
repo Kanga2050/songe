@@ -720,3 +720,14 @@ def test_a_scene_calls_the_agents_own_tools_with_json_arguments():
     assert messages[2]["content"] == "Archived t7 to @receipts"
     step["args"]["json"] = "not json"
     assert any("not a JSON object" in p for p in build(scene, {"system": "", "tools": tools, "workdir": "/w"})[1])
+
+
+def test_an_agent_without_file_tools_is_told_its_scenes_use_its_own():
+    from songe.practice.prompts import tools_section
+
+    mail = [{"type": "function", "function": {"name": n, "parameters": {"properties": {"id": {}}}}}
+            for n in ("list_inbox", "read_email", "archive")]
+    said = tools_section(mail, mail)
+    assert "no file or shell tools" in said and "- archive(id)" in said
+    coding = [{"type": "function", "function": {"name": "bash"}}]
+    assert "no file or shell tools" not in tools_section(coding, coding)
