@@ -727,7 +727,7 @@ def api_routes(config, store, scheduler=None, *, release=None):
                     "requests_in_flight": sum(scheduler.in_flight.values())
                     if scheduler
                     else 0,
-                    "features": {"project_scope": True},
+                    "features": {"project_scope": True, "setup": True},
                     **release,
                 },
                 headers={"Cache-Control": "no-store"},
@@ -1115,6 +1115,23 @@ def api_routes(config, store, scheduler=None, *, release=None):
             return JSONResponse({"error": terse(exc)}, 409)
         return JSONResponse(settings(config, store))
 
+    async def setup(request):
+        """POST /api/v2/setup on a configured Songe (setup.py)."""
+        from .setup import SetupConflict, add_to_configured
+
+        if rejected := guard(request, True):
+            return rejected
+        try:
+            payload = await json_object(request)
+            async with lock:
+                return JSONResponse(
+                    await asyncio.to_thread(add_to_configured, config, store, payload)
+                )
+        except SetupConflict as exc:
+            return JSONResponse({"error": str(exc), "code": exc.code}, 409)
+        except (ValueError, TypeError) as exc:
+            return JSONResponse({"error": terse(exc)}, 400)
+
     async def flow_read(request):
         if rejected := guard(request):
             return rejected
@@ -1232,6 +1249,7 @@ def api_routes(config, store, scheduler=None, *, release=None):
         ]
         + [
             Route("/api/control", control, methods=["POST"]),
+            Route("/api/v2/setup", setup, methods=["POST"]),
             Route("/api/return", control, methods=["POST"]),
             Route("/api/settings", patch, methods=["PATCH"]),
         ]
