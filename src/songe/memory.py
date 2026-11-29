@@ -581,6 +581,10 @@ def guard(
     Critical pressure bypasses the graceful path. Escalation, attributable paging
     and unsafe projections interrupt, then kill after the bounded save interval.
     Callbacks receive a Snapshot with a machine-readable stop_reason.
+
+    margin_bytes may be a function of the current sample: a margin learned
+    from pressure history is then read again at each sample, so a boundary
+    the history has dropped (on_sample observes into it) stops nothing (#333).
     """
     platform, policy = platform or current(), policy or GuardPolicy()
     stop = stop or threading.Event()
@@ -614,7 +618,7 @@ def guard(
         "error_bytes": prediction_error_bytes,
         "device_peak_bytes": predicted_device_bytes,
         "device_error_bytes": device_prediction_error_bytes,
-        "margin_bytes": margin_bytes,
+        "margin_bytes": None if callable(margin_bytes) else margin_bytes,
     }
 
     def notify(callback, sample, critical=False):
@@ -634,19 +638,26 @@ def guard(
             memory = snapshot(platform)
             if baseline is None:
                 baseline = memory
+            # Live (#333): a PSI spike while an FP8 model loaded was learned
+            # as "critical at 178.4 of 188 GB free". The history dropped it
+            # once normal samples came, but the guard kept the 179 GB margin
+            # read before the start and stopped a 4.5 GB measurement at 177.6
+            # GB free. Read before this sample is observed: the sample a
+            # boundary would stop is not also the one that drops it.
+            margin = margin_bytes(memory) if callable(margin_bytes) else margin_bytes
+            if on_sample:
+                with contextlib.suppress(Exception):
+                    on_sample(memory)
             if previous is None:
-                previous = {"ram": baseline.available - margin_bytes} | {
+                previous = {"ram": baseline.available - margin} | {
                     f"{a.kind}:{i}": a.memory_free
                     for i, a in enumerate(getattr(baseline, "vram", ()))
                 }
                 observations.append((started, previous, initial_rss))
-            if on_sample:
-                with contextlib.suppress(Exception):
-                    on_sample(memory)
             devices = memory.vram
             if not running(process) or stop.is_set():
                 return None
-            resources = {"ram": memory.available - margin_bytes} | {
+            resources = {"ram": memory.available - margin} | {
                 f"{a.kind}:{i}": a.memory_free for i, a in enumerate(devices)
             }
             elapsed = max(now - last_time, policy.min_interval)
@@ -757,6 +768,7 @@ def guard(
                 else None
             )
             prediction = prediction | {
+                "margin_bytes": margin,
                 "remaining_need_bytes": need,
                 "projected_available_bytes": memory.available - need
                 if need is not None
@@ -804,7 +816,7 @@ def guard(
                 rule = "process_paging"
             elif paging and sustained_paging(paging, now):
                 rule = "attributed_paging"
-            elif need is not None and memory.available - need < margin_bytes:
+            elif need is not None and memory.available - need < margin:
                 rule = "predicted_margin"
             # Past its prediction (and its error), a child may grow by as
             # much again as it has overrun so far. It stops when the room left
@@ -816,7 +828,7 @@ def guard(
                 predicted_peak_bytes is not None
                 and rss is not None
                 and rss > predicted_peak_bytes + prediction_error_bytes
-                and memory.available - margin_bytes
+                and memory.available - margin
                 < 2 * (rss - predicted_peak_bytes)
             ):
                 rule = "prediction_exceeded"
@@ -927,7 +939,12 @@ def guarded_run(
         margin_bytes=margin_bytes,
         pressure_data=pressure_data,
     )
-    margin_bytes = learned_margin(memory, pressure_data, margin_bytes)
+    floor = margin_bytes
+
+    def live_margin(sample):
+        # Read again each sample: on_sample keeps pressure_data current.
+        return learned_margin(sample, pressure_data, floor)
+
     events = []
     finished = threading.Event()
     kwargs = process_options() | kwargs
@@ -949,7 +966,7 @@ def guarded_run(
             "stop": finished,
             "on_sample": on_sample,
             "baseline": memory,
-            "margin_bytes": margin_bytes,
+            "margin_bytes": live_margin if pressure_data is not None else margin_bytes,
             "predicted_peak_bytes": required_bytes or None,
             "predicted_device_bytes": (
                 required_bytes

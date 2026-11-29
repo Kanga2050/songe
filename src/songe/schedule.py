@@ -1441,7 +1441,9 @@ class Scheduler:
                         lambda sample: memory_stop(sample, critical=True),
                         policy=policy,
                         baseline=sample,
-                        margin_bytes=margin,
+                        # The history as it is at each sample (observe_memory
+                        # updates it), not the margin read before the start.
+                        margin_bytes=lambda s: self.pressure_history.margin_for(s),
                         predicted_peak_bytes=host or None,
                         predicted_device_bytes=device or None,
                         prediction_error_bytes=sizing["prediction_error_bytes"]
@@ -1762,7 +1764,14 @@ class ModelScheduler(Scheduler):
         self.press_loads = {}
         self.pressing = set()  # models whose Quick Dream press is getting ready
         self.release_tasks = {}
+        self.deep_cancelled_at = float("-inf")  # monotonic time of the last Cancel
         super().__init__(config, store, upstream, platform)
+
+    def deep_quiet(self):
+        """Quiet time toward an automatic Deep Dream: since the agent's last
+        request, or since a Cancel, whichever is later."""
+        now = time.monotonic()
+        return min(now - self.last_traffic, now - self.deep_cancelled_at)
 
     def unloads(self):
         # Between starts no model is selected: any enabled model's last start.
@@ -2083,8 +2092,18 @@ class ModelScheduler(Scheduler):
                 stopped = True
                 self.installation_store.set("requested_model", None)
                 self.installation_store.set("requested_sleep", False)
+            if memory_waiting(self.reason) or learner.get("memory_hold"):
+                # A Deep Dream waiting for memory, started on its own after a
+                # long quiet period (#333: "when memory frees" on the page,
+                # and Cancel answered "No Dream to cancel").
+                stopped = True
+            if stopped or discarded:
+                # Not started again on its own before the next long quiet
+                # period (it was, at the next tick).
+                self.deep_cancelled_at = time.monotonic()
             learner.set("memory_wait", None)  # a cancelled Dream waits for nothing
             learner.set("dream_memory_waits", None)
+            learner.set("memory_hold", None)
             self.cancel_stopped = stopped
             self.cancel_requested = requested
             return discarded
@@ -2590,9 +2609,13 @@ class ModelScheduler(Scheduler):
         then tries again (live #66: nothing said why it stopped). Measuring
         that reached this machine's edge is the measurement's answer, not a
         crowded machine (as in carry_on). Any other end clears the hold."""
+        from .sleep.calibration_state import can_train
+
         learner = self.installation_store.scoped(model)
-        edge = calibrating and any(
-            r.get("sequence") for r in (learner.get("calibration") or {}).get("rows", [])
+        edge = (
+            calibrating
+            and memory_stop
+            and can_train(self.config_for(model), learner.get("calibration"))
         )
         if not memory_stop or edge:
             learner.set("memory_hold", None)
@@ -2693,8 +2716,21 @@ class ModelScheduler(Scheduler):
             learner.set("dream_capacity_edges", None)
             return  # It is under way: unfinished nights resume on their own.
 
-        measured = any(r.get("sequence") for r in (learner.get("calibration") or {}).get("rows", []))
-        if memory_stop and calibrating and measured:
+        from .sleep.calibration_state import can_train
+
+        # The edge of what fits only once a size training can use was
+        # measured. Stopped after the first probe alone (15 tokens, one
+        # response token), measuring was marked done, nothing could train at
+        # any free memory, and the Dream waited for memory every 5 s for over
+        # an hour (#333). Then it is a memory wait: retried, measured again.
+        calibration = learner.get("calibration") or {}
+        measured = (
+            memory_stop
+            and calibrating
+            and any(r.get("sequence") for r in calibration.get("rows", []))
+            and can_train(self.config_for(model), calibration)
+        )
+        if measured:
             # Measuring found the edge of what fits: smaller sizes fitted, then
             # one did not (live: 256 and 512 tokens fit, 1024 hit the reserve
             # with 12 GB free before). That is the measurement's answer, not a
@@ -3535,7 +3571,7 @@ class ModelScheduler(Scheduler):
         # through by successive Quick Dreams and by Deep Dream). After the Deep
         # quiet time (or when Deep Dream was pressed), Deep Dream reads what is
         # left and writes practice; training may then start.
-        deep = requested or quiet >= self.installation_config.deep_quiet_seconds
+        deep = requested or self.deep_quiet() >= self.installation_config.deep_quiet_seconds
         if deep:
             # A requested Deep Dream reads its own model even with auto-dream
             # off ("a Dream already started finishes"): after a restart its

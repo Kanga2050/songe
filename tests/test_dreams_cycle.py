@@ -1182,23 +1182,63 @@ def test_measuring_that_reaches_the_machine_s_edge_is_not_a_memory_strike(store)
     import time as _time
     from types import SimpleNamespace
 
+    from songe.config import Config
     from songe.schedule import ModelScheduler
 
     learner = store.scoped("m")
-    fake = SimpleNamespace(installation_store=store, store=learner)
-    learner.set("calibration", {"rows": [{"sequence": 256}, {"sequence": 512}]})
+    fake = SimpleNamespace(installation_store=store, store=learner, config_for=lambda m: Config())
+    learner.set("calibration", {"rows": [{"sequence": 256, "response_tokens": 128},
+                                         {"sequence": 512, "response_tokens": 128}]})
     launch = {"model": "m", "requested": True, "nights": 0, "at": _time.time() - 1}
     ModelScheduler.carry_on(fake, "m", launch, calibrating=True, failed=False, interrupted=True,
                             stopped_by="memory guard", memory_stop=True)
     assert learner.get("memory_wait") is None and learner.get("dream_capacity_edges") == 1
     assert store.get("requested_sleep") is True  # training follows
     # No limit recorded for the probe: measuring is done at what fit.
-    learner.set("calibration", {"rows": [{"sequence": 2048}], "progress": {"measured_sequence": 2048, "target_sequence": 6550}})
+    learner.set("calibration", {"rows": [{"sequence": 2048, "response_tokens": 128}],
+                                "progress": {"measured_sequence": 2048, "target_sequence": 6550}})
     learner.set("dream_capacity_edges", None)
     ModelScheduler.carry_on(fake, "m", launch, calibrating=True, failed=False, interrupted=True,
                             stopped_by="memory guard", memory_stop=True)
     progress = learner.get("calibration")["progress"]
     assert progress["complete"] is True and progress["completion_reason"] == "memory"
+
+
+def test_a_stop_before_any_size_that_can_train_is_measured_again(store):
+    """Live (#333, Qwen3.8-27B-FP8): measuring was stopped after its first
+    probe (15 tokens, one response token), with 256 tokens held for 4.5 GB.
+    The stop was taken as the edge of what fits: measuring was marked done,
+    no free memory could ever fit a training step, and the Dream waited
+    "for memory" every 5 s for over an hour with 60 GB of the card free."""
+    import time as _time
+    from types import SimpleNamespace
+
+    from songe.config import Config
+    from songe.schedule import ModelScheduler
+
+    learner = store.scoped("m")
+    fake = SimpleNamespace(installation_store=store, store=learner, config_for=lambda m: Config())
+    probe = {"sequence": 15, "response_tokens": 1, "token_chunk": 1}
+    learner.set("calibration", {
+        "rows": [probe | {"accumulation": 1}, probe | {"accumulation": 4}],
+        "held": [{"sequence": 256, "response_tokens": 1, "token_chunk": 1, "accumulation": 1,
+                  "kind": "sequence", "needed_bytes": 4_522_016_768}],
+        "progress": {"measured_sequence": 15, "target_sequence": 1273,
+                     "complete": False, "completion_reason": "partial"},
+    })
+    learner.set("last_memory_baseline", {"available": 181.5e9, "total": 188e9})
+    launch = {"model": "m", "requested": True, "nights": 0, "at": _time.time() - 1}
+    ModelScheduler.carry_on(fake, "m", launch, calibrating=True, failed=False, interrupted=True,
+                            stopped_by="memory guard", memory_stop=True)
+    # Still measuring (so the held size is measured again), after a memory
+    # wait with its back-off and its end note after MEMORY_TRIES.
+    assert learner.get("calibration")["progress"]["complete"] is False
+    assert learner.get("dream_capacity_edges") is None
+    assert learner.get("memory_wait")["try"] == 1
+    assert store.get("requested_sleep") is True
+    # Started on its own, the same stop holds learning for a back-off.
+    ModelScheduler.note_memory_hold(fake, "m", memory_stop=True, calibrating=True)
+    assert learner.get("memory_hold")["retry_after"] > _time.time()
 
 
 def test_measuring_inside_a_dream_is_its_own_step_not_training(config, store):
