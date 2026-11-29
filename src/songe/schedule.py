@@ -3149,8 +3149,9 @@ class ModelScheduler(Scheduler):
                     await asyncio.to_thread(self.missing_packages, row["id"]))
                 if untrainable:
                     logger.warning("practice_skipped %s: missing packages", row["id"])
+                volume = self.config_for(row["id"])
                 wants_practice = practice and not untrainable and await asyncio.to_thread(
-                    practice_store.wanted, learner, per_signal
+                    practice_store.wants, learner, volume
                 )
                 if not unread and not wants_practice:
                     if quick:
@@ -3189,7 +3190,7 @@ class ModelScheduler(Scheduler):
 
                 async def read_then_write(
                     learner=learner, reader=reader, per_signal=per_signal,
-                    activity=activity, model=row["id"], untrainable=untrainable,
+                    activity=activity, model=row["id"], untrainable=untrainable, volume=volume,
                 ):
                     last = [time.monotonic()]
 
@@ -3265,7 +3266,11 @@ class ModelScheduler(Scheduler):
                     written = 0
                     if practice and not untrainable:
                         activity["stage"] = "practice"
-                        written = await practice_store.write(learner, reader, per_signal)
+                        written = await practice_store.write(
+                            learner, reader, per_signal,
+                            kept=volume.practice_kept, most=volume.practice_written_max,
+                            contrast=volume.practice_contrast, seconds=volume.practice_seconds,
+                        )
                         self.practice_failures, self.practice_failing_since = 0, None
                         reader.log_stats("practice")
                         if written:

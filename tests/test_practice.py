@@ -603,3 +603,120 @@ def test_a_scene_s_dotfiles_keep_their_names():
     assert space.find_lines(".env") == "./.env"
     assert space.find_lines("./.github/*/*.yml") == "./.github/workflows/ci.yml"
 
+
+
+def short_of_kept(store, pick="neither"):
+    """A lesson whose scenes are all dropped (the forced choice picks
+    neither lesson), written with a kept target."""
+    corrected_twice(store)
+    writer = Writer(pick=pick)
+    asyncio.run(practice.write(store, writer, 3, kept=2, most=9))
+    return practice.practice(store), writer
+
+
+def test_a_lesson_short_of_kept_scenes_gets_more_rounds_up_to_the_most(store):
+    """Persona run (a mail agent): 21 scenes written, 2 kept, and a Dream
+    trained one step on them. A lesson with fewer kept scenes than
+    practice_kept is written again, practice_per_signal at a time, until
+    practice_written_max."""
+    rows, writer = short_of_kept(store)
+    assert [r["variant"] for r in rows] == list(range(1, 10))
+    assert all(r["drop"] == "matters" for r in rows)
+    assert practice.wanted(store, 3, 2, 9) == []
+    # Without the target, three are written, as before.
+    assert practice.wanted(store, 3) == []
+
+
+def test_rounds_stop_once_a_lesson_has_its_kept_scenes(store):
+    rows, _ = short_of_kept(store, pick=None)
+    assert len(rows) == 3 and all(r["drop"] is None for r in rows)
+    assert practice.wanted(store, 3, 2, 9) == []
+
+
+class ContrastWriter(Writer):
+    """Writes Writer's scenes, everyday messages when asked for contrast,
+    and answers any conversation plainly."""
+
+    EVERYDAY = ["How long do I boil an egg?", "What is DNS, in simple terms?"]
+
+    async def ask(self, prompt, schema, name, *, temperature=0, max_tokens=None):
+        if name == "dream" and "nothing to do with a good answer" in prompt:
+            self.prompts.append(prompt)
+            return {"messages": list(self.EVERYDAY)}
+        return await super().ask(prompt, schema, name, temperature=temperature, max_tokens=max_tokens)
+
+    async def reply(self, messages, *, max_tokens, temperature=0, think=None):
+        return {"content": "A full answer to: " + messages[-1]["content"], "finished": True, "reasoned": False}
+
+
+def test_contrast_scenes_train_beside_their_lesson_toward_the_plain_answer(store, monkeypatch):
+    """Notes reached where they did not belong: "Use three lines per mail"
+    cut general answers from 423 words to 33. Each lesson with a kept scene
+    gets everyday messages with no system prompt, trained with no note
+    along the model's own answer."""
+    from songe.practice import pool
+
+    corrected_twice(store)
+    writer = ContrastWriter()
+    asyncio.run(practice.write(store, writer, 1, contrast=2))
+    contrast = [r for r in practice.practice(store) if r.get("contrast")]
+    assert [r["messages"] for r in contrast] == [[{"role": "user", "content": m}] for m in ContrastWriter.EVERYDAY]
+    assert all(r["drop"] is None and r["teacher_note"] == "" for r in contrast)
+    assert contrast[0]["teacher_answer"]["content"] == "A full answer to: How long do I boil an egg?"
+    asked = writer.prompts[-1]
+    assert "Check which file" in asked and "2 messages" in asked
+    assert practice.wanted_contrast(store, 2) == []
+    # They do not count as the lesson's scenes.
+    assert practice.wanted(store, 1) == []
+    monkeypatch.setattr(pool, "held_out", lambda signal_id, extra=(): False)
+    steps = pool.practice_steps(store)
+    lesson = [s for s in steps if not s.get("contrast")]
+    others = [s for s in steps if s.get("contrast")]
+    assert len(lesson) == 1 and len(others) == 2
+    assert all(s["hindsight"] == [] and s["tools"] == [] for s in others)
+    assert others[0]["signal_id"] == "contrast:" + lesson[0]["signal_id"]
+    assert pool.practice_steps(store, split="held_out") == []
+    # A lesson that does not train takes its contrast scenes with it.
+    monkeypatch.setattr(pool, "held_out", lambda signal_id, extra=(): True)
+    assert pool.practice_steps(store) == []
+    assert len(pool.practice_steps(store, split="held_out")) == 1
+
+
+def test_a_short_form_lesson_with_contrast_scenes_trains(store):
+    """A lesson whose teacher answers are short stays a note (pool.stays_note):
+    trained alone, its short form spread to other questions. Its contrast
+    scenes teach where it does not belong, so it trains."""
+    from songe.practice import pool
+
+    corrected_twice(store)
+    asyncio.run(practice.write(store, Writer(), 1))
+    signal = practice.practice(store)[0]["signal_id"]
+    for n in range(2, 8):
+        practice.save(store, {"id": f"{signal}#v{n}", "signal_id": signal, "drop": None, "messages": [{"role": "user", "content": "x"}],
+                              "teacher_answer": {"content": "Short.", "finished": True}})
+    assert signal in pool.stays_note(store)
+    practice.save(store, {"id": f"{signal}#c1", "signal_id": signal, "drop": None, "contrast": True,
+                          "messages": [{"role": "user", "content": "y"}],
+                          "teacher_answer": {"content": "A long answer " * 30, "finished": True}})
+    assert signal not in pool.stays_note(store)
+
+
+def test_a_scene_calls_the_agents_own_tools_with_json_arguments():
+    """A mail agent has list_inbox and archive, not read or shell: its scenes
+    call those, their arguments written as one JSON object."""
+    from songe.practice.frame import build
+
+    tools = [{"type": "function", "function": {"name": "archive", "parameters": {
+        "type": "object", "properties": {"id": {"type": "string"}, "folder": {"type": "string"}},
+        "required": ["id", "folder"]}}}]
+    step = {"say": "", "tool": "archive", "args": {"path": "", "json": '{"id": "t7", "folder": "@receipts"}'},
+            "output": "Archived t7 to @receipts"}
+    scene = {"request": "Sort the remittance mails.", "steps": [step],
+             "moment": {"kind": "user_message", "agent_said": "Done.", "user_message": "And the other one?"}}
+    messages, problems, _ = build(scene, {"system": "", "tools": tools, "workdir": "/tmp/work/mail"})
+    assert problems == []
+    call = messages[1]["tool_calls"][0]["function"]
+    assert call["name"] == "archive" and json.loads(call["arguments"]) == {"id": "t7", "folder": "@receipts"}
+    assert messages[2]["content"] == "Archived t7 to @receipts"
+    step["args"]["json"] = "not json"
+    assert any("not a JSON object" in p for p in build(scene, {"system": "", "tools": tools, "workdir": "/w"})[1])

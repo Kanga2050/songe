@@ -44,7 +44,7 @@ MATTERS_SCHEMA = {
     "required": ["why", "answer"],
 }
 
-MATTERS = """Here is a practice situation for a coding agent. It stops where the agent must choose its next action.
+MATTERS = """Here is a practice situation for an AI agent. It stops where the agent must choose its next action.
 
 {dream}
 
@@ -234,6 +234,21 @@ async def two_answers(row, reader):
             break
     reader.reply_how = how
     return plain, taught | {"reasoned": taught["reasoned"] or how > 0}
+
+
+async def plain_answer(reader, messages):
+    """The served model's own answer to a conversation, asked the way its
+    users ask ({"content", "finished"}, what its user sees), or None when it
+    gave nothing to show. A contrast scene trains along it."""
+    from ..quick import visible
+
+    first = getattr(reader, "reply_how", 0)
+    for how in range(first, len(HOW_ASKED)):
+        answer = await reader.reply(messages, **({"max_tokens": ANSWER_TOKENS} | HOW_ASKED[how]))
+        if not lost_in_reasoning(answer):
+            break
+    text = visible(answer["content"]) if answer["reasoned"] or how > 0 else answer["content"]
+    return {"content": text, "finished": answer["finished"]} if text and text.strip() else None
 
 
 async def changes(row, signal, reader):
