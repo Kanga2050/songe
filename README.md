@@ -159,9 +159,11 @@ disappears: it keeps going on the page, or says why it stopped.
   same model with a LoRA adapter, shown only the scene, is the student
   (on-policy distillation). Earlier skills are rehearsed so they stay.
 - **Checking.** At the moments you reacted to, the version in use and the new
-  one each answer, and a judge compares what they do. The new version is used
-  only if it does clearly better, does not change what already worked, and
-  its answers stay healthy.
+  one each answer, and your original model judges each answer on its own.
+  The new version is used only if it wins more of these moments than it
+  loses, does not drift from what already worked, and its answers stay
+  healthy. It is a check on your own moments, not a benchmark: see
+  [docs/CHECK.md](docs/CHECK.md).
 
 Before the first training Songe measures how much your computer can learn at
 once, and trains on what fits. See [DESIGN.md](DESIGN.md).
