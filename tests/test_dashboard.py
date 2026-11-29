@@ -879,3 +879,17 @@ def test_the_dreams_practice_wait_says_how_many_test_moments_a_deep_dream_needs(
     monkeypatch.setattr(pool, "practice_steps", lambda scoped, split="train": [object()] * 6)
     monkeypatch.setattr(pool, "heldout_units", lambda scoped: 0)
     assert practice_wait(config, store, [{"id": "m"}]) == "collecting test moments · 0 of 1 needed to check updates"
+
+
+def test_the_page_offers_all_three_ways_back():
+    """Deleting the recordings was only `songe forget`: the page had undo
+    for a version, a Quick Dream and a preference, but not this one."""
+    script = (PAGE / "next.js").read_text(encoding="utf-8")
+    words = json.loads((PAGE / "wording.json").read_text(encoding="utf-8"))
+    for call in ("control('undo'", "control('remove_lesson'", "control('undo_quick'",
+                 "control('forget', {confirm: true})"):
+        assert call in script
+    assert 'id="forget"' in (PAGE / "next.html").read_text(encoding="utf-8")
+    # Each says what it keeps.
+    assert "Learned versions stay" in words["forget_confirm"]
+    assert "newer versions are kept" in words["restore_confirm"]

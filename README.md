@@ -178,11 +178,12 @@ once, and trains on what fits. See [DESIGN.md](DESIGN.md).
 | `songe models MODEL on\|off` | auto-dream for one model |
 | `songe models MODEL download` | for a GGUF Songe cannot train: download the original weights it names from Hugging Face and train from them (says what, how big and where, then asks; `--yes` skips the question) |
 | `songe sleep` | start a Deep Dream now |
-| `songe undo MODEL` | go back one version |
+| `songe undo MODEL` | go back one version (newer versions stay) |
+| `songe preferences [MODEL]` | the preferences new sessions get; `--remove N` takes one out for good |
 | `songe pause` / `songe resume` | stop and restart learning |
 | `songe cloud on\|off\|status\|test` | optional: let Dreams ask a cloud model you choose |
 | `songe doctor` | check the setup |
-| `songe forget` | delete recorded conversations (learned versions stay) |
+| `songe forget` | delete recorded conversations and the preferences read from them (learned versions stay) |
 | `songe uninstall` | stop the service and restore your agent settings |
 
 <details>

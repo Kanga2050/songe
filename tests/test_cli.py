@@ -259,6 +259,44 @@ def test_cli_controls_use_local_api(tmp_path, monkeypatch):
     ]
 
 
+def test_preferences_are_listed_and_removed_one_at_a_time_from_the_terminal(
+    config, store, monkeypatch, capsys
+):
+    """Removing one preference was only on the page; the terminal could not
+    even list them (songe undo and forget are terminal-only ways back)."""
+    from songe import cli, quick
+    from songe.models import registry
+
+    registry.register(config, store, "publisher/Model-A")
+    texts = ["Answer in British English.", "Keep commit subjects under 60 characters."]
+    lessons = [
+        {"id": f"l{n}", "text": text, "count": 1, "added_at": 0, "signals": []}
+        for n, text in enumerate(texts, 1)
+    ]
+    store.scoped("publisher/Model-A").set(
+        quick.KEY, {"version": 1, "updated_at": 0, "lessons": lessons, "removed": []}
+    )
+    args = ["--data-dir", str(store.root)]
+    assert main(args + ["preferences"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[:3] == [
+        "Model-A · 2 preferences",
+        "   1  Answer in British English.",
+        "   2  Keep commit subjects under 60 characters.",
+    ]
+    asked = []
+    monkeypatch.setattr(
+        cli.LocalClient, "control", lambda self, action, **kw: asked.append((action, kw))
+    )
+    assert main(args + ["preferences", "Model-A", "--remove", "2"]) == 0
+    assert asked == [("remove_lesson", {"model": "publisher/Model-A", "id": "l2"})]
+    assert capsys.readouterr().out == (
+        "✓ Preference removed · new sessions no longer get it\n"
+    )
+    assert main(args + ["preferences", "Model-A", "--remove", "3"]) == 1
+    assert "--remove 1..2" in capsys.readouterr().err and len(asked) == 1
+
+
 def test_tui_command_is_lazy_and_does_not_initialize_store(tmp_path, monkeypatch):
     import songe.tui
 

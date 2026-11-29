@@ -94,6 +94,7 @@ async function control(action, payload) {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.error || failed(r));
     if (action === 'undo') say(W.restored);
+    else if (action === 'forget') say(W.forgotten);
     else if (action === 'pause' || action === 'resume') say(W.dream_notice[action]);
     else if (data.since) say(fill(W.quick_nothing, {when: when(data.since)}));  // nothing new since then
     else if (data.message) say(data.message);  // Dream: what started, or what it waits on
@@ -892,6 +893,11 @@ function render() {
   if (gpu) $('gpu').textContent = fill(gpu.memory != null ? W.gpu_line : W.gpu_busy,
     {busy: gpu.busy, memory: `${(gpu.memory / 2 ** 30).toFixed(1)} GB`});
   renderCloud(status?.settings?.cloud);
+  // Delete the recordings (and the preferences read from them); learned
+  // versions stay. The other two ways back sit by what they undo.
+  $('forget').textContent = W.forget;
+  $('forget').title = W.forget_title;
+  $('forget').onclick = () => { if (window.confirm(W.forget_confirm)) control('forget', {confirm: true}); };
   $('nav').replaceChildren(all.length ? railNav(shown, models, inventory, active, rest) : '');
   $('models').replaceChildren(active ? modelView(active, models[active], inventory[active], Boolean(status?.paused)) : el('p', {class: 'empty'}, W.no_models));
 }

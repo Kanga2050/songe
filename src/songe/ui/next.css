@@ -55,6 +55,7 @@ details > summary::-webkit-details-marker { display: none; }
 .status p > span { display: block; }
 .status .label { margin-bottom: .125rem; }
 .signature { color: var(--faint); font-size: .75rem; }
+.forget-line .text-action { color: var(--faint); font-size: .75rem; }
 main { min-width: 0; max-width: 52rem; }
 
 /* Models in the rail: name, then one grey line of state. */
