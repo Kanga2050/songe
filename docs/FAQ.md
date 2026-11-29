@@ -82,15 +82,16 @@ answer two clear judge questions correctly. Everything sent is redacted
 first: keys, tokens and private keys are removed, the values of secret
 `KEY=VALUE` lines are removed, and your home folder becomes `~`
 (`cloud/redact.py`). Every call is logged with its purpose, size, preview
-and cost; a call that would pass the nightly budget (default $1) is not
-sent. In the current code no Dream step sends work to it yet: reading,
+and cost (when the provider's prices are known); a call that would pass
+the nightly budget (default $1) is not sent. With a custom provider that
+publishes no prices, the budget is best effort. In the current code no Dream step sends work to it yet: reading,
 practice and the check run on your own model.
 
 ## How is the learned version served on each model server?
 
 | Model server | How the new version is served |
 | --- | --- |
-| LM Studio | merged: a merged GGUF, quantized to the base's GGUF type; with MLX training on Apple Silicon, a fused MLX model. Loaded from a `songe/` folder in LM Studio's models folder. |
+| LM Studio | merged: a merged GGUF, at the base's GGUF type when that is 8-bit or higher, else at Q8_0 (rounding to 4-6 bits would bury the learned change); with MLX training on Apple Silicon, a fused MLX model. Loaded from a `songe/` folder in LM Studio's models folder. |
 | vLLM | adapter: loaded at runtime with vLLM's `/v1/load_lora_adapter`; the base stays loaded. |
 | Ollama | merged: a merged GGUF, imported as a new Ollama model. |
 | llama.cpp | adapter: a GGUF LoRA, switched on in a llama-server that Songe runs (`/lora-adapters`); a llama-server you run yourself cannot be switched. |
