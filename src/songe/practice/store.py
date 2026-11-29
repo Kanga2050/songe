@@ -379,15 +379,15 @@ async def scene_row(store, reader, signal, v, request, items, lessons, workdir, 
             await asyncio.sleep(wait)
 
 
-def written_requests(store, signal_id):
+def written_requests(store, signal_id, replacing=()):
     """The opening messages of a lesson's scenes written so far."""
     with store.connect() as db:
         rows = db.execute(
-            "SELECT json_extract(payload,'$.scene.request') FROM practice"
+            "SELECT json_extract(payload,'$.scene.request'), json_extract(payload,'$.variant') FROM practice"
             " WHERE model_id=? AND signal_id=? AND " + NOT_CONTRAST + " ORDER BY created",
             (store.model_id, signal_id),
         ).fetchall()
-    return [r[0] for r in rows if isinstance(r[0], str)]
+    return [text for text, variant in rows if isinstance(text, str) and variant not in replacing]
 
 
 async def write(store, reader, per_signal, *, limit=None, kept=0, most=0, contrast=0, seconds=None):
@@ -444,7 +444,7 @@ async def write_round(store, reader, todo, lessons, deadline):
                     texts = await like_messages(
                         reader, request, len(variants),
                         await asyncio.to_thread(answered, store, signal),
-                        await asyncio.to_thread(written_requests, store, signal["id"]),
+                        await asyncio.to_thread(written_requests, store, signal["id"], variants),
                     )
                     break
                 except Stopped:
