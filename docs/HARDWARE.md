@@ -79,7 +79,8 @@ cannot do it.
 | vLLM on Linux | tested | proxy, Quick Dream and Deep Dream (rows above); adapters served back |
 | llama.cpp on Linux | tested | proxy, Quick Dream, Deep Dream from the GGUF's original weights (L40S row), Flash-Next (5090 row) |
 | LM Studio on macOS | tested | end to end (README) |
-| Ollama, mlx-lm | untested | supported by the code; no run recorded here |
+| Ollama on Linux | tested in CI: install and proxy | every pull request runs Songe's install smoke test against a real Ollama in Docker (`.github/workflows/ci.yml`, `servers` job); no Dream run recorded |
+| mlx-lm | untested | supported by the code; no run recorded here |
 | Strata (llama.cpp-based) on Linux | tested: proxy and Quick Dream only | Deep Dream unsupported through it: Songe cannot read its GSQ-RCO GGUF, and Strata has no adapter endpoint (`/lora-adapters` 404) |
 | Windows | untested | unit tests run on Windows in CI; no GPU, model server or Dream run recorded |
 | Windows + llama.cpp | untested | not run |
