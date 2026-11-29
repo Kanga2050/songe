@@ -50,8 +50,8 @@ side and is never asked which it prefers. The prompt (`DOES` in
 
 - the request: the last user message before the moment (600 characters at
   most);
-- the guide: for a real moment, the first message you wrote after it; for
-  a practice scene, its lesson (600 characters at most);
+- the guide: for a real moment, the first message you wrote after it (600
+  characters at most); for a practice scene, its lesson, in full;
 - the answer: its visible text without reasoning, plus any tool calls as
   `name(arguments)` (1,500 characters at most).
 
@@ -146,7 +146,8 @@ The Check stage of a Deep Dream (`cycle.checks`):
   before and after, against the 0.05 limit.
 - **Answers stayed healthy**: passed, failed, or not reached.
 
-The result (`cycle.dream_report`) shows whether the version was adopted, up
+The result (`cycle.result`, with `cycle.dream_report` as its `report`)
+shows whether the version was adopted, up
 to 3 moments it won as before/after examples (real conversations first), for
 each habit how many answers followed it before and after at its own judged
 moments, which notes left, and for each strength refused the reason with
