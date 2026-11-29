@@ -67,6 +67,20 @@ brew install pipx                                  # pipx on macOS (Debian/Ubunt
 Both give Songe its own environment in a lasting place, which its
 background service needs.
 
+**NVIDIA or AMD GPU (Linux, Windows):** install as above. `songe init` finds
+the GPU, shows the PyTorch install it needs (the CUDA wheel matching your
+driver, or the ROCm wheel matching `/opt/rocm`) and installs it in Songe's own
+environment. Installing into your own environment instead: put `torch` from
+the PyTorch index for your machine first, then `pip install 'songe[cuda]'` or
+`'songe[rocm]'` ([docs/RELEASING.md](docs/RELEASING.md#accelerator-installation)).
+
+**llama.cpp:** Songe does not ship `llama-server`; install it first (`brew
+install llama.cpp`, or a release from
+[ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp/releases)) so it is
+on `PATH`. Start your `llama-server` as usual, then run `songe init`: your
+server keeps serving the base model, and Songe starts its own `llama-server`
+from the same command line on a free local port to serve learned versions.
+
 macOS with Homebrew:
 
 ```sh
