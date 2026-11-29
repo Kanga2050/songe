@@ -426,10 +426,11 @@ def model_problem(model):
                 return (
                     "This model is for embeddings · Choose a chat model for learning."
                 )
-            if re.search(r"weights|not accessible", reason, re.I):
-                return "Local model files are unavailable · Download this model on this machine."
+            # Before "weights": the too-large reason says "weights alone need".
             if re.search("too large", reason, re.I):
                 return "This model is too large to train here · Choose a smaller model."
+            if re.search(r"weights|not accessible", reason, re.I):
+                return "Local model files are unavailable · Download this model on this machine."
             if re.search(r"adapter|format", reason, re.I):
                 return "This format cannot be trained directly · Choose the original model."
             return (
@@ -442,6 +443,20 @@ def model_problem(model):
         if re.search(r"fail|doctor|error", reason, re.I):
             return readable(reason) + " · Run songe doctor for help."
     return None
+
+
+# `songe sleep` on a machine with no GPU to train on (init: "records only").
+NO_TRAINING_GPU = "no GPU for training · Songe serves and records only"
+
+
+def cannot_learn(name, problem):
+    """`songe sleep` when no model can learn: the model's problem, in the
+    command line's lowercase."""
+    parts = problem.removesuffix(".").split(" · ")
+    return " · ".join(
+        [f"{name} can't learn"]
+        + [p[0].lower() + p[1:] if p[:2].istitle() else p for p in parts]
+    )
 
 
 DATA_NOUNS = {"train": "examples", "test": "conversations", "new": "new examples"}

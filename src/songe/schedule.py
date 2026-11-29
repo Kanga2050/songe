@@ -102,6 +102,18 @@ def probe(platform=None):
         return Probes()
 
 
+def serving_only(platform, config):
+    """No accelerator to train on and CPU training not asked for: Songe
+    serves and records, but nothing learns."""
+    if config.backend == "mlx" and platform.name == "linux":
+        from .memory import TrainingPlatform
+
+        platform = TrainingPlatform(platform, config)
+    return {a.kind for a in platform.accelerators()} <= {"cpu"} and not (
+        config.force_cpu_training or config.torch_options.get("force_cpu", False)
+    )
+
+
 def gap_history(times):
     return [b - a for a, b in zip(times, times[1:], strict=False) if b > a]
 
@@ -2385,18 +2397,25 @@ class ModelScheduler(Scheduler):
         from .models.library import model_name
         from .models.registry import summaries
         from .status import deep_step, memory_hold
-        from .wording import flow_state
+        from .wording import NO_TRAINING_GPU, cannot_learn, flow_state, model_problem
 
         if self.installation_store.get("paused", False):
             return "learning is paused · songe resume"
         if self.process:
             return None  # Already working; songe status shows what.
-        rows = [
-            m
-            for m in summaries(self.installation_config, self.installation_store)
-            if m["enabled"] and m["support"] != "unsupported"
-        ]
+        try:
+            if await asyncio.to_thread(serving_only, self.platform, self.installation_config):
+                return NO_TRAINING_GPU
+        except OSError:
+            pass  # Unreadable here; the scheduler's own tick says so.
+        every = summaries(self.installation_config, self.installation_store)
+        rows = [m for m in every if m["enabled"] and m["support"] != "unsupported"]
         if not rows:
+            # Learning is on but no model can learn: say why (too large, a
+            # format it cannot train...), not only that none is learning.
+            for m in every:
+                if m["enabled"] and (problem := model_problem(m)):
+                    return cannot_learn(model_name(m["id"]), problem)
             return "no model is learning · songe models"
         model = await asyncio.to_thread(self.choose_model) or min(
             rows, key=lambda m: m.get("auto_dream") is False
@@ -2424,7 +2443,10 @@ class ModelScheduler(Scheduler):
         )
         if hardware != "Will sleep when idle":
             return flow_state(hardware).removeprefix("waiting: ")
-        return None
+        # The rest of what a pressed Dream checks: packages its weights need,
+        # and whether there is anything new to learn from.
+        missing = await asyncio.to_thread(self.missing_packages, model)
+        return missing or await self.training_wait(model)
 
     async def next_model(self):
         from .sleep.calibration_state import needs_growth
@@ -3603,21 +3625,13 @@ class ModelScheduler(Scheduler):
             )
             self.active_model = None
             return
-        platform = self.platform
-        if self.config.backend == "mlx" and platform.name == "linux":
-            from .memory import TrainingPlatform
-
-            platform = TrainingPlatform(platform, self.config)
         try:
-            kinds = {a.kind for a in await asyncio.to_thread(platform.accelerators)}
+            cpu = await asyncio.to_thread(serving_only, self.platform, self.config)
         except OSError as exc:
             self.reason = str(exc)
             self.active_model = None
             return
-        if kinds <= {"cpu"} and not (
-            self.config.force_cpu_training
-            or self.config.torch_options.get("force_cpu", False)
-        ):
+        if cpu:
             registry.support(
                 self.installation_store,
                 model,

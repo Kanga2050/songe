@@ -248,6 +248,54 @@ async def test_dream_says_what_is_missing_and_the_asked_model_goes_first(
     assert store.scoped("second").get("requested_model") == "second"  # shared
 
 
+async def test_sleep_says_why_nothing_can_train(learners, monkeypatch):
+    """Outside review: `songe sleep` answered "Learning requested" where
+    nothing could train, and nothing happened."""
+    import songe.schedule as schedule
+    from songe.platform import Accel, Memory
+
+    config, store = learners
+    accelerators = [Accel("cuda", "fixture", 8 * 10**9, 8 * 10**9)]
+    platform = SimpleNamespace(
+        name="linux",
+        memory=lambda: Memory(24 * 10**9, 11 * 10**9),
+        accelerators=lambda: accelerators,
+    )
+    scheduler = ModelScheduler(config, store, SimpleNamespace(), platform)
+    probes = schedule.Probes(available=True, thermal=0, power=schedule.Power(ac=True))
+    monkeypatch.setattr(schedule, "probe", lambda platform=None: probes)
+    for model in ("first", "second"):
+        registry.support(store, model, "trainable")
+    # Nothing recorded yet: what it needs, as a pressed Dream says.
+    wait = await scheduler.sleep_wait()
+    assert wait.startswith("needs ") and wait.endswith(" more examples")
+    # Quantized weights whose packages are missing.
+    missing = "this model's quantized weights need 1 package to learn"
+    monkeypatch.setattr(scheduler, "missing_packages", lambda model: missing)
+    assert await scheduler.sleep_wait() == missing
+    monkeypatch.setattr(scheduler, "missing_packages", lambda model: None)
+    # No GPU: the machine serves and records only.
+    accelerators[:] = [Accel("cpu", "fixture")]
+    assert await scheduler.sleep_wait() == "no GPU for training · Songe serves and records only"
+    accelerators[:] = [Accel("cuda", "fixture", 8 * 10**9, 8 * 10**9)]
+    # Every model with learning on cannot learn: the reason, not "no model is learning".
+    # The words models.library writes (they say "weights", which must not read
+    # as missing model files).
+    too_large = (
+        "Too large to train on this machine — estimate: weights alone need at"
+        " least 90.0 GB; 24.0 GB total"
+    )
+    for model in ("first", "second"):
+        registry.support(store, model, "unsupported", too_large)
+    wait = await scheduler.sleep_wait()
+    assert wait.split(" · ", 1)[0] in {"first can't learn", "second can't learn"}
+    assert wait.endswith(" can't learn · this model is too large to train here · choose a smaller model")
+    # It can start (measuring is the first step): no wait, the usual words.
+    for model in ("first", "second"):
+        registry.support(store, model, "pending", "calibration required")
+    assert await scheduler.sleep_wait() is None
+
+
 async def test_dream_reads_replies_now_however_few(learners, monkeypatch):
     import songe.review
     import songe.schedule as schedule
