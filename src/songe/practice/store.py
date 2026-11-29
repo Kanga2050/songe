@@ -538,7 +538,7 @@ async def write_contrast(store, reader, todo, deadline):
         for start in range(0, len(numbers), AT_ONCE):
             try:
                 rows = await asyncio.gather(
-                    *(one(n, t) for n, t in zip(numbers[start : start + AT_ONCE], padded[start : start + AT_ONCE]))
+                    *(one(n, t) for n, t in zip(numbers[start : start + AT_ONCE], padded[start : start + AT_ONCE], strict=True))
                 )
             except Stopped:
                 return done, True
