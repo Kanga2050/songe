@@ -578,7 +578,8 @@ async def posted_twice(config, store, throwaway, headers=None):
 
     async def handler(request):
         seen.append(json.loads(request.content))
-        return httpx.Response(200, json=ANSWER)
+        return httpx.Response(200, stream=Chunks([json.dumps(ANSWER).encode()]),
+                              headers={"content-type": "application/json"})
 
     app, upstream = await pair(config, store, handler)
     kept = {"model": "songe/test", "messages": [{"role": "user", "content": "how do I undo my last commit"}]}
