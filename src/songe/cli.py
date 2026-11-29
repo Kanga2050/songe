@@ -1390,6 +1390,12 @@ def doctor(config, root, local):
     if missing:
         print(torch_missing_line(missing))
         problems.append("training runtime")
+    from .backends.quantized import slow_kernels
+    from .wording import slow_kernels_line
+
+    slow = slow_kernels(config.model) if config.model else []
+    if slow:
+        print(slow_kernels_line(slow))
     print(
         f"Memory: {available / 1e9:.1f} of {total / 1e9:.1f} GB free"
         if available is not None and total is not None

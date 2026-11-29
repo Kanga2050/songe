@@ -804,6 +804,13 @@ LLAMA_SERVER_MISSING = (
 )
 
 
+def slow_kernels_line(requirements):
+    """`songe doctor` and a Deep Dream press: a model whose linear-attention
+    layers would run on the slow reference path (backends.quantized)."""
+    return ("Speed: this model's linear-attention layers run on the slow PyTorch path, so a Deep Dream"
+            " can take hours · install where Songe runs: pip install " + " ".join(requirements))
+
+
 def missing_packages_wait(requirements):
     """A quantized model that cannot train until packages are installed."""
     quoted = " ".join(f'"{r}"' for r in requirements)
