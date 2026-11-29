@@ -122,9 +122,9 @@ def wanted(store, per_signal, kept=0, most=0):
     for group in clusters(lesson_signals(store), have):
         s = group[0]
         written = max(have.get(m["id"], 0) for m in group)
-        top = per_signal
+        top = min(per_signal, most) if kept and most > 0 else per_signal
         if kept and written >= per_signal and held.get(s["id"], 0) < kept:
-            top = min(max(most, per_signal), written + per_signal)
+            top = min(most or per_signal, written + per_signal)
         missing = [v for v in range(1, top + 1) if v > written]
         if missing:
             out.append((s, missing))
@@ -296,8 +296,8 @@ async def like_messages(reader, request, count, answer="", written=()):
     fewer). With the answer the feedback was about, the writer sees it too.
     written: messages of earlier rounds, which the writer is told not to
     repeat."""
-    earlier = [t for t in written if t][-LIKE_BATCH * 2:]
-    seen, messages = set(), []
+    earlier = [t for t in written if t]
+    seen, messages = {" ".join(t.lower().split()) for t in earlier}, []
     for _ in range(-(-count // LIKE_BATCH) + 1):
         n = min(LIKE_BATCH, count - len(messages))
         if n <= 0:
@@ -315,7 +315,7 @@ async def like_messages(reader, request, count, answer="", written=()):
             prompt = prompt.replace(
                 "\n\nAnswer with JSON only",
                 "\n\nAlready written, write different ones:\n"
-                + "\n".join(f"- {timeline.clip(m, 200)}" for m in earlier + messages)
+                + "\n".join(f"- {timeline.clip(m, 200)}" for m in earlier[-LIKE_BATCH * 2:] + messages)
                 + "\n\nAnswer with JSON only",
             )
         got = await reader.ask(
@@ -323,8 +323,9 @@ async def like_messages(reader, request, count, answer="", written=()):
         )
         for text in got.get("messages") or []:
             text = text.strip() if isinstance(text, str) else ""
-            if text and text.lower() not in seen:
-                seen.add(text.lower())
+            key = " ".join(text.lower().split())
+            if text and key not in seen:
+                seen.add(key)
                 messages.append(text)
     return messages[:count]
 
