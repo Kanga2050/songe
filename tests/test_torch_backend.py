@@ -28,6 +28,18 @@ def backend(tmp_path, request):
     return TorchBackend(config)
 
 
+def sharpen(backend, scale=30.0):
+    """Make the random model's answer depend on its prompt.
+
+    Its logits are nearly uniform, so student and teacher divergences are
+    about 1e-5: float32 rounding alone moves them by 2% between CPU kernels
+    (#309), and a comparison of two exact paths measured the kernels. A
+    larger output head makes them about 1e-2, where rounding is 1e-5 of it.
+    """
+    with torch.no_grad():
+        backend.model.get_output_embeddings().weight.mul_(scale)
+
+
 @pytest.fixture
 def step():
     return {
@@ -210,6 +222,7 @@ def test_checkpointed_chunk_gradient_matches_dense_response_only(
         top_k,
     )
     backend.config.vocab_clip = 1e-8  # binds on this random model's tiny divergences
+    sharpen(backend)
     y = [7, 8, 9]
     monkeypatch.setattr(backend, "sample", lambda *args, **kwargs: (y, "", None))
     student, teacher = paired_prompts(backend.tokenizer, step, backend.config)
@@ -235,9 +248,13 @@ def test_checkpointed_chunk_gradient_matches_dense_response_only(
     backend.model.eval()
     value, actual, tokens = backend.train_step(step, seed=8)
     assert tokens == len(y)
-    assert value == pytest.approx(expected.item(), rel=2e-5, abs=1e-7)
+    # Two exact paths summed in different orders: float32 rounding moves the
+    # loss by up to a few 1e-7 whatever its size (2.4e-7 on CI's CPU, #309),
+    # far below the 3% a real mismatch showed.
+    assert value == pytest.approx(expected.item(), rel=2e-5, abs=1e-6)
     for (name, _), gradient in zip(params, gradients, strict=True):
-        torch.testing.assert_close(actual[name], gradient, atol=2e-7, rtol=3e-4)
+        # The same rounding reaches the gradients: 3.1e-7 on CI's CPU (#309).
+        torch.testing.assert_close(actual[name], gradient, atol=1e-6, rtol=3e-4)
     with backend.base():
         h = backend._response_hidden(teacher, y)
         expected_logprob = (
@@ -246,7 +263,8 @@ def test_checkpointed_chunk_gradient_matches_dense_response_only(
             .mean()
             .item()
         )
-        assert backend.token_logprob(h, y) == pytest.approx(expected_logprob, abs=1e-6)
+        # A log-probability near -8 has float32 rounding of a few 1e-7.
+        assert backend.token_logprob(h, y) == pytest.approx(expected_logprob, rel=5e-7)
     # Unclipped divergences are nonnegative; the clip bounds only positive
     # per-vocabulary terms, so the clipped objective itself may dip below zero.
     backend.config.vocab_clip = 0.0
@@ -261,6 +279,7 @@ def test_frozen_prefix_keeps_the_exact_forward_with_a_short_gradient_window(
     assert backend.options.gradient_checkpointing
     if not checkpointing:
         backend.model.gradient_checkpointing_disable()
+    sharpen(backend)
     y = [7, 8, 9]
     monkeypatch.setattr(backend, "sample", lambda *args, **kwargs: (y, "", None))
     student, _ = paired_prompts(backend.tokenizer, step, backend.config)
@@ -323,6 +342,41 @@ def test_a_prefix_that_cannot_be_frozen_leaves_the_window(backend, step, monkeyp
     assert all(torch.isfinite(g).all() for g in grads.values())
     backend.train_step(step, seed=8)
     assert len(prefixes) == 1  # not read again for nothing
+
+
+def test_offloaded_activations_leave_the_checkpointed_head_chunks_alone(
+    backend, step, monkeypatch
+):
+    # With activations offloaded (by default when the base is in 4-bit on
+    # CUDA) every training step failed with CheckpointError, and #235 passed
+    # each sample over: a whole Deep Dream learned nothing. The head runs in
+    # checkpointed chunks, slices of the last hidden states, and a checkpoint
+    # saves its inputs with the hooks around it: offloaded, a slice comes back
+    # as a fresh copy, with other strides. torch 2.11's linear then takes
+    # another kernel when the head runs again and saves tensors of other
+    # shapes. Newer torch reads both alike, so the head here picks its kernel
+    # as torch 2.11 does.
+    head = backend._causal().get_output_embeddings()
+
+    def linear_as_torch_2_11(hidden):
+        # One mm when the rows read as a matrix in place, else a bmm over the
+        # weight broadcast to [1, d, v], which is saved as such.
+        weight = head.weight.t()
+        batch, rows, width = hidden.shape
+        if hidden.stride(0) == hidden.stride(1) * rows:
+            return (hidden.reshape(-1, width) @ weight).reshape(batch, rows, -1)
+        return torch.bmm(hidden, weight.expand(batch, *weight.shape))
+
+    monkeypatch.setattr(head, "forward", linear_as_torch_2_11)
+    y = [7, 8, 9]  # token_chunk 2: two chunks, each a slice of the three rows
+    monkeypatch.setattr(backend, "sample", lambda *args, **kwargs: (y, "", None))
+    plain, plain_grads, _ = backend.train_step(step, seed=8)
+    monkeypatch.setattr(backend.options, "offload_activations", "on")
+    offloaded, grads, _ = backend.train_step(step, seed=8)
+    assert offloaded == pytest.approx(plain, rel=1e-5, abs=1e-7)
+    assert grads.keys() == plain_grads.keys()
+    for name, grad in grads.items():
+        torch.testing.assert_close(grad, plain_grads[name], rtol=1e-4, atol=1e-7)
 
 
 def test_lora_scale_follows_alpha_over_rank(backend):

@@ -24,13 +24,15 @@
 </p>
 
 Songe is a training engine for the model you already run locally. It sits
-between your agent and your model server as an OpenAI-compatible proxy, logs
-how each of the model's actions turned out, and fine-tunes a LoRA adapter on
-those lessons while the agent is idle. A new version is served only if it
-does clearly better than the one in use, and everything stays on your machine
-unless you enable the optional cloud learning.
+between your agent and your model server as an OpenAI-compatible proxy and
+records what happened. While the agent is idle, it fine-tunes a LoRA adapter
+for your model: conversations → lessons → practice scenes → LoRA trained by
+self-distillation → check on your own conversations → served only if better
+than the version in use. vLLM, llama.cpp and mlx-lm load the adapter beside
+the base model; LM Studio and Ollama get a merged copy. Everything stays on
+your machine unless you enable the optional cloud learning.
 
-Training requires Apple Silicon (MLX) or an NVIDIA or AMD GPU (PyTorch);
+Training requires an NVIDIA or AMD GPU (PyTorch) or Apple Silicon (MLX);
 without one, Songe proxies and records only.
 
 ## ✨ Highlights
@@ -66,6 +68,20 @@ brew install pipx                                  # pipx on macOS (Debian/Ubunt
 
 Both give Songe its own environment in a lasting place, which its
 background service needs.
+
+**NVIDIA (Linux, Windows) or AMD (ROCm: Linux):** install as above. `songe
+init` finds the GPU, shows the PyTorch install it needs (the CUDA wheel
+matching your driver, or the ROCm wheel matching `/opt/rocm`) and installs it
+in Songe's own environment. Installing into your own environment instead: put `torch` from
+the PyTorch index for your machine first, then `pip install 'songe[cuda]'` or
+`'songe[rocm]'` ([docs/RELEASING.md](docs/RELEASING.md#accelerator-installation)).
+
+**llama.cpp:** Songe does not ship `llama-server`; install it first (`brew
+install llama.cpp`, or a release from
+[ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp/releases)) so it is
+on `PATH`. Start your `llama-server` as usual, then run `songe init`: your
+server keeps serving the base model, and Songe starts its own `llama-server`
+from the same command line on a free local port to serve learned versions.
 
 macOS with Homebrew:
 
@@ -110,9 +126,23 @@ You need a model served locally, and an agent:
 | Agents | opencode and pi (set up for you); any OpenAI-compatible tool | opencode, pi |
 | Training | Apple Silicon (MLX); NVIDIA and AMD (PyTorch) | Apple Silicon, NVIDIA |
 
+Measured memory, Dream times and what is tested, untested or unsupported: [docs/HARDWARE.md](docs/HARDWARE.md).
+
 Machines without a GPU still serve and record, but do not train.
 Tried Songe on another setup? Share the result on the
 [testing board](https://github.com/sous-labs/songe/issues/15).
+
+Codex CLI speaks only the Responses API, which Songe also serves. `songe
+init` does not set it up yet; add this to `~/.codex/config.toml`:
+
+```toml
+model = "songe/<name>"
+model_provider = "songe"
+
+[model_providers.songe]
+name = "Songe"
+base_url = "http://127.0.0.1:7613/v1"
+```
 </details>
 
 ## 🌙 How it works
@@ -132,6 +162,8 @@ Tried Songe on another setup? Share the result on the
 | You see | each new preference, with a before/after where the answer changes | why the new version was or was not used |
 | Undo | undo the Quick Dream, or remove one preference | go back to any earlier version |
 
+One lesson followed through a real run, from correction to the answers afterwards: [docs/EXAMPLE.md](docs/EXAMPLE.md).
+
 With **auto-dream** on, Dreams start when your agent has been quiet for a
 while. Or press **Dream** in the dashboard (`songe open`). A Dream never just
 disappears: it keeps going on the page, or says why it stopped.
@@ -147,9 +179,11 @@ disappears: it keeps going on the page, or says why it stopped.
   same model with a LoRA adapter, shown only the scene, is the student
   (on-policy distillation). Earlier skills are rehearsed so they stay.
 - **Checking.** At the moments you reacted to, the version in use and the new
-  one each answer, and a judge compares what they do. The new version is used
-  only if it does clearly better, does not change what already worked, and
-  its answers stay healthy.
+  one each answer, and your original model judges each answer on its own.
+  The new version is used only if it wins more of these moments than it
+  loses, does not drift from what already worked, and its answers stay
+  healthy. It is a check on your own moments, not a benchmark: see
+  [docs/CHECK.md](docs/CHECK.md).
 
 Before the first training Songe measures how much your computer can learn at
 once, and trains on what fits. See [DESIGN.md](DESIGN.md).
@@ -164,6 +198,7 @@ once, and trains on what fits. See [DESIGN.md](DESIGN.md).
 | `songe open` | the dashboard in your browser |
 | `songe models` | each model, and whether it dreams on its own |
 | `songe models MODEL on\|off` | auto-dream for one model |
+| `songe models MODEL download` | for a GGUF Songe cannot train: download the original weights it names from Hugging Face and train from them (says what, how big and where, then asks; `--yes` skips the question) |
 | `songe sleep` | start a Deep Dream now |
 | `songe undo MODEL` | go back one version |
 | `songe pause` / `songe resume` | stop and restart learning |
@@ -196,7 +231,8 @@ service moves to the new version by itself in a quiet moment.
 
 ## 🧭 Roadmap and contributing
 
-Where Songe is going: [ROADMAP.md](ROADMAP.md). Ideas and bugs are welcome as
+Where Songe is going: [ROADMAP.md](ROADMAP.md). Common questions:
+[docs/FAQ.md](docs/FAQ.md). Ideas and bugs are welcome as
 [issues](https://github.com/sous-labs/songe/issues). Questions and results from your nights go in
 [Discord](https://discord.gg/6bYCjyjr5z). To contribute, see
 [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).

@@ -253,6 +253,28 @@ def test_a_wish_limited_to_now_is_not_a_standing_wish():
     assert P.turn_verdict(fy, "fiscal starts feb 1st!! FY27 ytd is from 2026-02-01 till today")[0] == "lasting"
 
 
+def test_a_remark_limited_to_this_machine_is_not_a_standing_wish():
+    from songe.reading import prompts as P
+
+    # Live (Qwen3.8-27B, an agent session): this remark became the lasting
+    # note "For backend tests: ignore DB failures on this machine."
+    said = "si falla por la db es normal en esta maquina, ignora eso"
+    for wish in ("For backend tests: ignore DB failures on this machine.", "Ignore DB failures in backend tests."):
+        assert P.turn_verdict({"standing": "yes", "kind": "once", "wish": wish}, said) == ("task", "")
+    for wish, message in [
+        ("Ignore failing database tests.", "if the db tests fail that's normal on this box, just ignore them"),
+        ("Ignore database connection errors.", "这台机器上数据库连不上是正常的，先别管"),
+        ("Ignore the DB test failures.", "auf diesem Rechner schlägt der DB-Test fehl, ignorier das"),
+        ("Ignore database startup errors.", "sur cette machine la base ne démarre pas, ignore ça"),
+    ]:
+        assert P.turn_verdict({"standing": "yes", "kind": "once", "wish": wish}, message) == ("task", "")
+    # A wish said to hold, or one with no place in it, still lasts.
+    always = {"standing": "yes", "kind": "once", "wish": "Run the tests with bash scripts/test.sh."}
+    assert P.turn_verdict(always, "always use bash scripts/test.sh on this machine")[0] == "lasting"
+    uv = {"standing": "yes", "kind": "once", "wish": "Use uv, not pip, in the backend."}
+    assert P.turn_verdict(uv, "uv add, no pip. siempre uv en backend")[0] == "lasting"
+
+
 def test_a_lasting_wish_beside_a_mention_of_today_is_kept():
     from songe.reading import prompts as P
 
@@ -1571,6 +1593,58 @@ async def test_a_pressed_deep_dream_that_cannot_train_leaves_a_note_after_practi
     assert learner.get("dream_pending_wait") is None
 
 
+async def test_practice_that_cannot_reach_the_server_backs_off_then_stops_the_dream(config, store, monkeypatch):
+    """Live (Flash-Next): every practice scene failed with ConnectError for
+    10 hours, a new try every 7 minutes, the Dream never stopped."""
+    from songe import schedule
+    from songe.practice import store as practice_store
+
+    config.learning = "dreams"
+    registry.migrate(config, store)
+    registry.observe(config, store, "learner")
+    registry.set_learning(store, "learner", "all")
+    record_session(store)
+    learner = store.scoped("learner")
+    scheduler, _ = scheduler_for(config, store, monkeypatch, loaded=["learner"])
+    tries = []
+
+    async def unreachable(*args, **kwargs):
+        tries.append(clock["mono"])
+        raise practice_store.PracticeFailed("ConnectError: All connection attempts failed")
+
+    monkeypatch.setattr(practice_store, "write", unreachable)
+    clock = {"mono": 10_000.0, "wall": 1_000_000.0}
+    monkeypatch.setattr(schedule.time, "monotonic", lambda: clock["mono"])
+    monkeypatch.setattr(schedule.time, "time", lambda: clock["wall"])
+    store.set("requested_model", "learner")
+    store.set("requested_sleep", True)
+
+    async def at(seconds):
+        clock["mono"] += seconds
+        clock["wall"] += seconds
+        await scheduler.read_sessions(only="learner", practice=True)
+
+    await at(0)
+    assert len(tries) == 1 and learner.get("dream_stopped")["reason"] == "practice"
+    await at(299)
+    assert len(tries) == 1  # five minutes after the first failure
+    await at(2)
+    assert len(tries) == 2
+    await at(599)
+    assert len(tries) == 2  # ten after the second
+    await at(2)
+    assert len(tries) == 3
+    await at(1201)
+    await at(2401)
+    stopped = learner.get("dream_stopped")
+    assert len(tries) == 5 and stopped["gave_up"] and "did not answer practice" in stopped["detail"]
+    assert store.get("requested_model") is None and store.get("requested_sleep") is False
+    await at(10_000)
+    assert len(tries) == 5 and learner.get("dream_stopped")["gave_up"]  # no more tries on its own
+    await scheduler.read_sessions(force=True, only="learner", practice=True)
+    assert len(tries) == 6  # a press tries again
+
+
 def test_a_scene_builds_for_pi_whose_tools_are_bash_read_edit_write():
     """Live: pi has bash, read, edit and write; scenes using grep, glob or
     shell were dropped as "could not be built"."""
@@ -1819,6 +1893,47 @@ def test_opencode_1_19_titles_compactions_and_continue_are_not_the_user():
         "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."}]}
     items = timeline.build([(1, resumed, reply({"role": "assistant", "content": "Nothing left."}), 200)])
     assert [i["kind"] for i in items if i["kind"] in {"user", "harness"}] == ["harness"]
+
+
+def test_a_chat_clients_own_requests_are_not_the_user(store):
+    # Open WebUI asks the same model for a title, tags and follow-ups: one user
+    # message of instructions ("Output: JSON format") quoting the chat, which
+    # was read as a conversation of its own, the user's words counted twice.
+    # SillyTavern appends its summary prompt to the chat, as a system message
+    # or, with prompt post-processing, a user one; it took the place of the
+    # user's real reply as what followed the answer.
+    from songe import parts
+    from songe.reading import timeline
+
+    card = {"role": "system", "content": "You are Mara, a smuggler. Write Mara's next reply."}
+    said = {"role": "user", "content": "*I lean on the bar* so what's the job"}
+    answer = {"role": "assistant", "content": "Mara slides a map over. *You nod and take it.*"}
+    chat = [card, said, answer]
+    store.record("/v1/chat/completions", {"messages": [card, said]}, reply(answer))
+    store.record("/v1/chat/completions", {"messages": [{"role": "user", "content":
+        "### Task:\nGenerate a concise title summarizing the chat history.\n### Guidelines:\n"
+        "- Keep it short: 2-4 words is best.\n### Output:\nJSON format: { \"title\": \"your concise title here\" }\n"
+        "### Chat History:\n<chat_history>\nUSER: *I lean on the bar* so what's the job\n"
+        "ASSISTANT: Mara slides a map over. *You nod and take it.*\n</chat_history>"}]},
+        reply({"role": "assistant", "content": '{ "title": "The Smuggling Job" }'}))
+    summarize = ("Ignore previous instructions. Summarize the most important facts and events in the story so far. "
+                 "Limit the summary to 200 words or less. Your response should include nothing but the summary.")
+    for role in ("system", "user"):
+        store.record("/v1/chat/completions", {"messages": chat + [{"role": role, "content": summarize}]},
+                     reply({"role": "assistant", "content": "Mara offered a job."}))
+    ooc = {"role": "user", "content": "(OOC: dont write my actions pls) *I take the map*"}
+    store.record("/v1/chat/completions", {"messages": chat + [ooc]},
+                 reply({"role": "assistant", "content": "Mara grins."}))
+    store.reconstruct()
+    with store.connect() as db:
+        found = timeline.sessions(db)
+        assert len(found) == 1
+        (ids,) = found.values()
+        items = timeline.build(timeline.load(db, ids))
+        steps = [parts.payload(db, row) for row in db.execute("SELECT * FROM steps").fetchall()]
+    assert [i["content"] for i in items if i["kind"] == "user"] == [said["content"], ooc["content"]]
+    assert [i["text"] for i in items if i["kind"] == "action"] == [answer["content"], "Mara grins."]
+    assert [s["hindsight"] for s in steps if s["action"] == answer] == [[ooc]]
 
 
 async def test_nothing_launches_while_a_dream_is_still_reading(config, store, monkeypatch):
@@ -2694,3 +2809,26 @@ def test_a_conversation_whose_earlier_turns_were_never_recorded_is_read_but_not_
     with store.connect() as db:
         retired = db.execute("SELECT retired_reason FROM steps").fetchall()
     assert [r[0] for r in retired] == [UNLINKED, UNLINKED]
+
+
+def test_a_step_s_line_shows_a_command_as_it_was_typed():
+    """The one-line view of a tool call (shown to the reader in every question
+    about a step) reads the argument as JSON, whatever characters it holds."""
+    from songe.reading.views import call_line
+
+    def line(command, **dumps):
+        return call_line({"name": "shell", "arguments": json.dumps({"command": command}, **dumps)})
+
+    # Quotes (a backslash in the JSON) beside text that is not ASCII, written
+    # as it is or as \u escapes.
+    for dumps in ({"ensure_ascii": False}, {"ensure_ascii": True}):
+        assert line('echo "你好" > a.txt', **dumps) == 'shell echo "你好" > a.txt'
+        assert line('grep -n "naïve café" notes.md', **dumps) == 'shell grep -n "naïve café" notes.md'
+    # Escapes still read as before: a newline is white space, a backslash stays one.
+    assert line("cd src\nls -la") == "shell cd src ls -la"
+    assert line("printf '%s\\n' done") == "shell printf '%s\\n' done"
+    # No backslash: untouched.
+    assert line("ls 文档") == "shell ls 文档"
+    # Arguments that are not JSON are shown as they are.
+    assert call_line({"name": "shell", "arguments": "ls C:\\temp"}) == "shell ls C:\\temp"
+

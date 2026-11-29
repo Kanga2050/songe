@@ -42,6 +42,18 @@ HARNESS = (
 )
 # After compaction: the summary, and sometimes a transcript of earlier turns.
 CHECKPOINT = ("<conversation-checkpoint>", "[User]: ")
+# Requests a chat client sends on its own. Open WebUI's task prompts (title,
+# tags, follow-ups, search queries, autocomplete) are one user message that
+# opens with "### Task:" and quotes the chat in <chat_history>.
+CLIENT_TASK = ("### Task:", "<chat_history>")
+# SillyTavern's summary (Summarize extension) and impersonation prompts,
+# appended after the chat as a system message, or as a user one when the
+# client's prompt post-processing turns late system messages into user ones.
+CLIENT_LAST = (
+    "Ignore previous instructions. Summarize the most important facts and events in the story so far",
+    "[Pause your roleplay. Summarize",
+    "[Write your next reply from the point of view of ",
+)
 
 
 def text(content):
@@ -59,6 +71,11 @@ def kind_of(request):
     if messages and text(messages[0].get("content")).startswith(TITLE):
         return "title"
     last = messages[-1] if messages else {}
+    said = [text(m.get("content")) for m in messages if m.get("role") == "user"]
+    if len(said) == 1 and said[0].lstrip().startswith(CLIENT_TASK[0]) and CLIENT_TASK[1] in said[0]:
+        return "client"
+    if text(last.get("content")).lstrip().startswith(CLIENT_LAST):
+        return "client"
     if last.get("role") == "user" and any(c in text(last.get("content")) for c in COMPACT):
         return "compaction"
     return "agent"
@@ -78,7 +95,7 @@ def build(rows):
         if not isinstance(request, dict):
             continue
         kind = kind_of(request)
-        if kind == "title":
+        if kind in ("title", "client"):
             continue
         messages = [m for m in request.get("messages") or [] if m.get("role") != "system"]
         last_assistant = max(
@@ -232,8 +249,8 @@ def _linked(db):
                 )
         return requests[i]
 
-    # Title-only roots carry no agent work.
-    for root in [r for r, ids in found.items() if all(kind_of(request(i)[0]) == "title" for i in ids)]:
+    # Title-only roots carry no agent work, nor do a client's own requests.
+    for root in [r for r, ids in found.items() if all(kind_of(request(i)[0]) in ("title", "client") for i in ids)]:
         del found[root]
     # Compactions: the request still carries the old history, so its longest
     # known prefix names the session it compacts; its response is the summary.

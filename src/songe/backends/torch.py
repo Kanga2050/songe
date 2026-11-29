@@ -51,9 +51,10 @@ class TorchOptions:
     embedding_on_host: str = "auto"
     # Activations saved for backward go to host RAM (pinned) during training.
     offload_activations: str = "auto"
-    # Packed experts (Inkling-2) in pinned host RAM, copied in per use:
-    # ~16 GB more GPU memory for longer windows, at the cost of PCIe traffic.
-    experts_on_host: str = "off"
+    # Packed experts in pinned host RAM, copied in per use: GPU memory for
+    # longer windows at the cost of PCIe traffic. "auto": Flash-Next's 68 GB
+    # go to host RAM, Inkling-2-Mini's 16 GB stay on the card.
+    experts_on_host: str = "auto"
 
 
 @dataclass(frozen=True)
@@ -287,7 +288,9 @@ class TorchBackend:
                 config.model,
                 self.device,
                 dtype,
-                experts_on_host=self._auto(self._option("experts_on_host")),
+                experts_on_host=packed_experts.experts_on_host(model_config)
+                if self._option("experts_on_host") == "auto"
+                else self._auto(self._option("experts_on_host")),
             )
         else:
             self.model = AutoModelForCausalLM.from_pretrained(config.model, **kwargs)
@@ -314,7 +317,7 @@ class TorchBackend:
                     lora_alpha=config.rank * config.lora_scale,
                     lora_dropout=0.0,
                     target_modules=(
-                        packed_experts.LORA_TARGETS
+                        packed_experts.lora_targets(model_config)
                         if self.packed_experts
                         else "all-linear"
                     ),
@@ -985,22 +988,27 @@ class TorchBackend:
         )
         with contextlib.ExitStack() as stack:
             stack.callback(self.model.eval)
-            stack.enter_context(saving)
             # Entered for the backward pass too: it runs the layers again.
             if not stack.enter_context(keeping):
                 # Remembered, so later steps do not read a prefix for nothing.
                 self._window_only, past = True, None
             inputs = self.torch.tensor([tail + y[:-1]], device=self.device)
-            hidden = (
-                self._causal()
-                .base_model(
-                    input_ids=inputs,
-                    past_key_values=past,
-                    use_cache=past is not None,
-                    return_dict=True,
+            # Only the layers' activations go to host RAM. The head's chunks
+            # below are checkpointed, and a checkpoint saves its inputs with
+            # the hooks around it: offloaded, a chunk (a slice) came back as a
+            # fresh copy, linear took another kernel when the head ran again
+            # (torch 2.11: mm, not bmm) and every step failed (CheckpointError).
+            with saving:
+                hidden = (
+                    self._causal()
+                    .base_model(
+                        input_ids=inputs,
+                        past_key_values=past,
+                        use_cache=past is not None,
+                        return_dict=True,
+                    )
+                    .last_hidden_state[:, response_positions(tail, y)]
                 )
-                .last_hidden_state[:, response_positions(tail, y)]
-            )
             total = hidden.new_zeros((), dtype=self.torch.float32)
 
             # On the teacher's own answer the turn's end is left out of the

@@ -184,6 +184,12 @@ or by auto-dream:
   note, and inside a change wanted once it waits for the second conversation.
   A preference stated about oneself keeps its own check. Messages that were
   not judged (the opening one, "continue") are handled as before.
+  A wish the user limits to now ("today only", "for now", "今天") or to this
+  machine ("en esta máquina", "on this box", "这台机器") is new work, not a
+  note (`reading.prompts.now_only`), unless it is also said to hold
+  ("always", "from now on"). A note only ever comes from what the user wrote:
+  a lesson read from a tool's output (an error, a failed step) is not one
+  (`quick.suitable`); Deep Dream still practises it.
   The wish and the lesson for such a message are the model's wording of what
   the user wrote, checked in code (`rules.voiced`): one that names nothing
   the user wrote is not used, and the user's own sentence, when the message
@@ -711,8 +717,26 @@ status lines.
   "in_use": true | false,         // last cycle only: its version is still current
   "improved": {"count": 6, "checked": 10, "available": 38},
   "examples": [Example],          // up to 3, in display order
-  "held_out": {"change": 0.0024, "margin": 0.0017}   // what the gate decided on;
+  "held_out": {"change": 0.0024, "margin": 0.0017},  // what the gate decided on;
                                   // change > margin passes; nulls before the gate
+  "report": Report | null         // Deep Dreams: what changed (cycle.dream_report)
+}
+
+// Report: per habit (each lesson), at its own judged moments of the strength
+// adopted (else the strongest judged), how many answers followed it before
+// and after; alone when the check judged both versions without notes, else
+// as served. Identical answers and unread verdicts are not counted. Shown on
+// the Result stage and by `songe status`.
+{
+  "strength": "1.0", "basis": "alone" | "served", "retired": 1,
+  "habits": [{"lesson": "Use uv.", "before": 0, "after": 2, "of": 2, "retired": true,
+              "said": "no, not pip. we use uv in this repo" | null}],  // the user's words it came from
+  "times": {"train": 2460.4 | null, "check": 720.0 | null},  // seconds: record.consolidate_seconds,
+                                  // record.check_seconds (each summed over slices)
+  "refused": [{"strength": "1.0", "reason": "drift_limit" | "worse" | "not_learned" | "not_better" | Result.reason,
+               "better": 1, "worse": 6, "drift": 0.052, "limit": 0.05}],  // each strength refused
+  "drift": {"strength": "1.0", "drift": 0.021, "limit": 0.05} | null  // the reported strength's
+                                  // KL from the original on general prompts, when within the limit
 }
 
 // Example
@@ -881,6 +905,7 @@ missing when nothing could start or the cycle stops before training.
 
 - Config persists `backend`, `torch_options` and the original `model_ref` (upstream, serving id, format, path, architecture). `torch_options` and `model_ref` are TOML tables. Accelerator installation uses a private runtime and the measured CUDA/ROCm driver runtime, or the official XPU index. Native MLX needs no training installation; GGUF conversion on Mac uses a private CPU converter stack when it is absent: `<data-dir>/converter`, installed on first use with a Flow line while it downloads, kept apart from the service's `runtime` (an init-made `runtime` that already has the converter modules is used as is).
 - Version rows retain `kind`, `base`, and `training_adapter` alongside `artifact` and `adapter`. `training_adapter` is the framework checkpoint for incremental training; `artifact`/`adapter` bind the upstream's exported weights. Existing v2 stores acquire these nullable columns without rewriting versions.
+- A GGUF transformers cannot read but that names the repository it was made from gets one offer on the panel and in `songe status`, read from the file alone: `Train from <repo> · about <bf16 size> download from Hugging Face · songe models <model> download`. Nothing contacts Hugging Face before the user runs that command. It first prints what it will do (repository, size, that it comes from huggingface.co, whether the user's Hugging Face login is used, the destination folder and its free space, the GGUF it replaces for training) and asks `Continue? (y/N)`; too little free space refuses before asking, no terminal without `--yes` refuses, `--yes` skips the question. Control: `{"action": "download_plan", "model"}` → that plan; `{"action": "download_original", "model"}` records the choice. The next Deep Dream checks the repository holds the same weights (final norm, two range requests), downloads them into the Hugging Face cache before measuring, and Now and Flow say `Downloading <repo> from Hugging Face · N of M GB`, then that it finished or why it stopped.
 - Full GGUF from an original GGUF keeps its file type. A dense safetensors source uses bf16 because it has no GGUF quantization to preserve. Full GGUF gate evaluation reloads that exact exported artifact.
 - llama.cpp's owned server registers completed candidate and retained adapter paths before switching their scales. vLLM supervision enables LoRA updates on loopback. Init records the discovered invocation and provisions a separate Songe endpoint. An existing user process is never adopted or stopped.
 - A parking snapshot is persisted through `on_snapshot` before memory is released. Failed or interrupted publication restores the previous global upstream binding before admission resumes.

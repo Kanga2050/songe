@@ -248,6 +248,54 @@ async def test_dream_says_what_is_missing_and_the_asked_model_goes_first(
     assert store.scoped("second").get("requested_model") == "second"  # shared
 
 
+async def test_sleep_says_why_nothing_can_train(learners, monkeypatch):
+    """Outside review: `songe sleep` answered "Learning requested" where
+    nothing could train, and nothing happened."""
+    import songe.schedule as schedule
+    from songe.platform import Accel, Memory
+
+    config, store = learners
+    accelerators = [Accel("cuda", "fixture", 8 * 10**9, 8 * 10**9)]
+    platform = SimpleNamespace(
+        name="linux",
+        memory=lambda: Memory(24 * 10**9, 11 * 10**9),
+        accelerators=lambda: accelerators,
+    )
+    scheduler = ModelScheduler(config, store, SimpleNamespace(), platform)
+    probes = schedule.Probes(available=True, thermal=0, power=schedule.Power(ac=True))
+    monkeypatch.setattr(schedule, "probe", lambda platform=None: probes)
+    for model in ("first", "second"):
+        registry.support(store, model, "trainable")
+    # Nothing recorded yet: what it needs, as a pressed Dream says.
+    wait = await scheduler.sleep_wait()
+    assert wait.startswith("needs ") and wait.endswith(" more examples")
+    # Quantized weights whose packages are missing.
+    missing = "this model's quantized weights need 1 package to learn"
+    monkeypatch.setattr(scheduler, "missing_packages", lambda model: missing)
+    assert await scheduler.sleep_wait() == missing
+    monkeypatch.setattr(scheduler, "missing_packages", lambda model: None)
+    # No GPU: the machine serves and records only.
+    accelerators[:] = [Accel("cpu", "fixture")]
+    assert await scheduler.sleep_wait() == "no GPU for training · Songe serves and records only"
+    accelerators[:] = [Accel("cuda", "fixture", 8 * 10**9, 8 * 10**9)]
+    # Every model with learning on cannot learn: the reason, not "no model is learning".
+    # The words models.library writes (they say "weights", which must not read
+    # as missing model files).
+    too_large = (
+        "Too large to train on this machine — estimate: weights alone need at"
+        " least 90.0 GB; 24.0 GB total"
+    )
+    for model in ("first", "second"):
+        registry.support(store, model, "unsupported", too_large)
+    wait = await scheduler.sleep_wait()
+    assert wait.split(" · ", 1)[0] in {"first can't learn", "second can't learn"}
+    assert wait.endswith(" can't learn · this model is too large to train here · choose a smaller model")
+    # It can start (measuring is the first step): no wait, the usual words.
+    for model in ("first", "second"):
+        registry.support(store, model, "pending", "calibration required")
+    assert await scheduler.sleep_wait() is None
+
+
 async def test_dream_reads_replies_now_however_few(learners, monkeypatch):
     import songe.review
     import songe.schedule as schedule
@@ -1112,6 +1160,40 @@ def test_dream_calls_go_where_the_proxy_sends_the_version(config, store):
     assert scheduler.serving_endpoint(learned, "songe/x/night-3")[0] == (
         "http://127.0.0.1:41001/v1"
     )
+
+
+async def test_reader_reads_the_base_from_songes_copy_when_the_users_server_is_down(learners, monkeypatch):
+    """Live (Flash-Next, 117 GB): the user stopped their llama-server to make
+    room for training; Songe ran its own copy of it, yet every practice scene
+    went to the stopped server (722 ConnectErrors in 10 hours)."""
+    from songe import schedule
+
+    config, store = learners
+    config.upstream, config.server_owned = "llamacpp", True
+    config.upstream_url = "http://127.0.0.1:41001/v1"  # Songe's copy
+    config.server_source_url = "http://127.0.0.1:8080/v1"  # the user's
+    up = {"http://127.0.0.1:8080/v1": False}
+    monkeypatch.setattr(schedule, "answers", lambda url, timeout=3.0: up[url])
+    started = []
+
+    async def restart(version):
+        started.append(version["id"])
+
+    upstream = SimpleNamespace(owns_server=lambda: bool(started), restart=restart)
+    scheduler = ModelScheduler(config, store, upstream)
+    base = {"id": "base", "identifier": "/models/x.gguf"}
+    assert await scheduler.own_calls_endpoint(base, "/models/x.gguf") == (
+        "http://127.0.0.1:41001/v1", "/models/x.gguf")
+    assert started == ["base"]  # parked copy started once
+    assert (await scheduler.own_calls_endpoint(base, "/models/x.gguf"))[0] == "http://127.0.0.1:41001/v1"
+    assert started == ["base"]
+    reader = await scheduler.reader_for("first")
+    try:
+        assert reader.url == "http://127.0.0.1:41001/v1"
+    finally:
+        await reader.close()
+    up["http://127.0.0.1:8080/v1"] = True  # the user's server is back
+    assert (await scheduler.own_calls_endpoint(base, "/models/x.gguf"))[0] == "http://127.0.0.1:8080/v1"
 
 
 async def test_reader_reads_the_base_from_the_users_server(learners):

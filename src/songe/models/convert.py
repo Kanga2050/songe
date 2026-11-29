@@ -5,6 +5,7 @@ import json
 import shutil
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from ..artifacts.runtime import guarded_run, publish
@@ -29,8 +30,16 @@ def require_disk(directory, required_bytes):
 
 
 def trainable_base(
-    ref, backend_kind, platform, *, runner=guarded_run, artifact_directory=None
+    ref,
+    backend_kind,
+    platform,
+    *,
+    runner=guarded_run,
+    artifact_directory=None,
+    download=False,
 ):
+    """download: the user chose to train from a GGUF's original weights
+    (songe models <model> download); without it nothing contacts the hub."""
     if backend_kind not in {"mlx", "torch"}:
         raise ValueError(f"Unknown backend: {backend_kind}")
     source = Path(ref.path)
@@ -58,6 +67,16 @@ def trainable_base(
     cache = Path(artifact_directory) / "models"
     cache.mkdir(parents=True, exist_ok=True)
     key = source_key(source)
+    if ref.format == "gguf":
+        record = cache / (key + "-origin.json")
+        original = downloaded(record) or (
+            original_base(source, record) if download else None
+        )
+        if original is not None:
+            if backend_kind == "torch":
+                return original
+            ref = replace(ref, format="safetensors")
+            source = original
     # Check the entire conversion chain before starting the first converter.
     required = 0
     dense_source = source
@@ -88,11 +107,9 @@ def trainable_base(
             if info.parameters <= 0:
                 raise ValueError("GGUF has no tensors to convert")
             if not _transformers_reads(source):
-                from ..wording import gguf_untrainable
-
                 # Final: the scheduler marks the model unsupported with this
                 # line instead of retrying "conversion failed" for hours.
-                raise ValueError(gguf_untrainable(ref.architecture))
+                raise ValueError(_untrainable(ref, source, info, download))
             require_disk(cache, info.parameters * 2 + source.stat().st_size)
             _convert(
                 source,
@@ -118,6 +135,147 @@ def trainable_base(
             )
         source = destination
     return source
+
+
+def _untrainable(ref, source, info, download):
+    """Why this GGUF cannot train: an offer to train from the original
+    weights it names (read from the file, no network), or plainly not."""
+    from ..wording import gguf_original_offer, gguf_untrainable
+    from . import origin
+
+    try:
+        repo = None if download else origin.named(source)
+    except Exception:
+        repo = None
+    if not repo:
+        return gguf_untrainable(ref.architecture)
+    from .library import model_name
+
+    size = f"{info.parameters * 2 / 1e9:.0f} GB"  # bf16 originals
+    return gguf_original_offer(repo, size, model_name(ref.serving_id))
+
+
+def downloaded(record):
+    """Original weights downloaded earlier for this GGUF, or None."""
+    try:
+        path = Path(json.loads(record.read_text(encoding="utf-8"))["path"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return path if (path / "config.json").is_file() else None
+
+
+def fetch_original(config, store, progress=None):
+    """Download a GGUF model's original weights where the measuring child
+    will find them, before measuring starts. Says why when it cannot
+    (ValueError, DiskSpace, or the download's own error).
+
+    progress(repo, bytes_so_far, total_bytes) follows the download."""
+    from ..artifacts.storage import artifact_root
+
+    source = Path(config.model_ref["path"])
+    cache = Path(artifact_root(config, store)) / "models"
+    cache.mkdir(parents=True, exist_ok=True)
+    record = cache / (source_key(source) + "-origin.json")
+    return downloaded(record) or original_base(
+        source, record, progress=progress, strict=True
+    )
+
+
+def original_base(source, record, *, progress=None, strict=False):
+    """The weights the GGUF was quantized from, downloaded into the Hugging
+    Face cache, or None (strict: an error that says why). Called only once
+    the user opted in."""
+    import logging
+
+    from . import origin
+
+    def missing(why):
+        if strict:
+            raise ValueError(why)
+        return None
+
+    try:
+        import huggingface_hub  # noqa: F401
+    except ImportError:
+        return missing("the Hugging Face downloader (huggingface_hub) is not installed")
+    try:
+        found = origin.original_weights(source)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("gguf_origin_check_failed", exc_info=True)
+        return missing(f"could not check the weights on Hugging Face ({exc})")
+    if found is None:
+        return missing(
+            "no repository it names on Hugging Face holds the same weights"
+            " (offline, or it needs a Hugging Face login)"
+        )
+    logging.getLogger(__name__).info(
+        "gguf_origin %s: %s@%s", source.name, found.repo, found.revision[:12]
+    )
+    require_disk(
+        origin.cache_dir() or record.parent,
+        max(0, found.bytes - origin.present_bytes(found)),
+    )
+    path = origin.download(
+        found,
+        **(
+            {"progress": lambda done: progress(found.repo, done, found.bytes)}
+            if progress
+            else {}
+        ),
+    )
+    from ..storage import write_json
+
+    write_json(
+        record,
+        {"source": str(source), "repo": found.repo, "revision": found.revision,
+         "path": str(path), "bytes": found.bytes},
+    )
+    return path
+
+
+def download_plan(source):
+    """What songe models <model> download would fetch, read from the GGUF
+    alone (no network): shown to the user before they say yes."""
+    import os
+    import shutil as disk
+
+    from ..artifacts.storage import DiskSpace, existing_parent, preflight
+    from . import origin
+
+    source = Path(source)
+    if source.suffix.lower() != ".gguf" or not source.is_file():
+        raise ValueError("Only a GGUF model's original weights can be downloaded")
+    repo = origin.named(source)
+    if not repo:
+        raise ValueError(
+            f"{source.name} names no original weights on Hugging Face to train from"
+        )
+    try:
+        import huggingface_hub  # noqa: F401
+    except ImportError:
+        raise ValueError(
+            "The Hugging Face downloader (huggingface_hub) is not installed"
+        ) from None
+    if os.environ.get("HF_HUB_OFFLINE") not in (None, "", "0"):
+        raise ValueError("Hugging Face is set offline here (HF_HUB_OFFLINE)")
+    size = read_gguf(source).parameters * 2  # bf16 originals
+    folder = origin.cache_dir()
+    free = disk.disk_usage(existing_parent(folder)).free
+    try:
+        preflight([(folder, size)])
+        needed, room = size, True
+    except DiskSpace as full:
+        needed, room = full.required, False
+    return {
+        "repo": repo,
+        "bytes": size,
+        "gguf": source.name,
+        "folder": str(folder),
+        "free": free,
+        "needed": needed,
+        "room": room,
+        "token": origin.uses_login(),
+    }
 
 
 def _transformers_reads(source):

@@ -95,10 +95,13 @@ def parser():
         help="Show the resolved training settings for a model (default: primary model)",
     )
     models = commands.add_parser(
-        "models", help="List models · auto-dream on|off"
+        "models", help="List models · auto-dream on|off · download original weights"
     )
     models.add_argument("model", nargs="?")
-    models.add_argument("level", nargs="?", choices=("on", "off"))
+    models.add_argument("level", nargs="?", choices=("on", "off", "download"))
+    models.add_argument(
+        "--yes", action="store_true", help="Download without asking (download only)"
+    )
     for name, text in (
         ("open", "Dashboard in your browser"),
         ("pause", "Pause learning"),
@@ -1076,14 +1079,37 @@ def main(argv=None):
                 "Previous version restored" + (f" · {args.model}" if args.model else "")
             )
         elif command == "models":
-            if args.model and args.level:
+            if args.model and args.level == "download":
+                # A GGUF's original weights, offered on the panel: what is
+                # about to happen, then a yes (default No), never a surprise.
+                from .wording import original_download_no_room, original_download_notice
+
+                plan = local.control("download_plan", model=args.model)
+                if not plan.get("room"):
+                    raise ValueError(original_download_no_room(plan))
+                console().print(original_download_notice(plan))
+                if not args.yes and not sys.stdin.isatty():
+                    raise ValueError(
+                        f"No terminal to ask in · nothing downloaded · pass --yes"
+                        f" to download {plan['repo']}"
+                    )
+                if not confirm("Continue?", args.yes):
+                    result("Nothing downloaded")
+                    return 0
+                local.control("download_original", model=args.model)
+                result(
+                    f"{args.model} · the next Deep Dream downloads {plan['repo']}"
+                    f" from Hugging Face · {NAME} status shows its progress"
+                )
+                console().print()
+            elif args.model and args.level:
                 # What it learns from is Songe's decision; this only says
                 # whether Dreams start on their own.
                 local.control("auto_dream", model=args.model, on=args.level == "on")
                 result(f"{args.model} · auto-dream {args.level}")
                 console().print()
             elif args.model or args.level:
-                raise UsageError(f"{NAME} models <model> on|off")
+                raise UsageError(f"{NAME} models <model> on|off|download")
             data = local.snapshot()
             print_models(data.get("models", []), data=data)
         elif command == "sleep":
@@ -1264,6 +1290,20 @@ def print_training_status(root, model):
     )
 
 
+def accelerator_kinds():
+    from .platform import current
+
+    return {a.kind for a in current().accelerators()}
+
+
+def llama_server_missing(config):
+    """A llama.cpp setup whose llama-server binary is nowhere to be found."""
+    binary = (config.server_command or ["llama-server"])[0]
+    return config.upstream == "llamacpp" and not (
+        shutil.which(binary) or Path(binary).is_file()
+    )
+
+
 def measured_hardware():
     from .platform import current
 
@@ -1321,6 +1361,8 @@ def last_errors(root):
 
 def doctor(config, root, local):
     from . import agents
+    from .backends import install as dependencies
+    from .wording import LLAMA_SERVER_MISSING, torch_missing_line
 
     problems = []
     try:
@@ -1341,6 +1383,13 @@ def doctor(config, root, local):
         )
     )
     print(f"Accelerator: {accelerator}")
+    try:
+        missing = dependencies.missing_torch(root, accelerator_kinds())
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        missing = None
+    if missing:
+        print(torch_missing_line(missing))
+        problems.append("training runtime")
     print(
         f"Memory: {available / 1e9:.1f} of {total / 1e9:.1f} GB free"
         if available is not None and total is not None
@@ -1369,6 +1418,11 @@ def doctor(config, root, local):
         + (f" ({', '.join(tools)})" if tools else "")
         + f"; {endpoint}"
     )
+    # Songe starts llama-server itself, or the user's server is down: without
+    # the binary every request fails (502).
+    if llama_server_missing(config) and (config.server_owned or "upstream" in problems):
+        print(LLAMA_SERVER_MISSING)
+        problems.append("llama-server")
     configured, invalid = [], []
     try:
         for kind, path in agents.targets():

@@ -577,6 +577,15 @@ def activity(config, store, scheduler, training, models, *, live, ready=None):
         # again, not what the next Dream would wait for.
         now = "waiting · " + hold
         next_text = "Closing some apps helps · it tries again on its own"
+    if (
+        live
+        and not now
+        and not paused
+        and str(reason).startswith("Downloading ")
+    ):
+        # A GGUF's original weights downloading before measuring: that is
+        # the work under way, not a wait.
+        now = reason
     return {
         "now": now or f"waiting · {reason}",
         "next": next_text,

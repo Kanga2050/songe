@@ -115,6 +115,11 @@ def status_copy(data):
                 ],
             )
         )
+    if reason.startswith("Downloading ") and " from Hugging Face" in reason:
+        # A GGUF's original weights (songe models <model> download): said
+        # as is, the repository's name untouched.
+        title, _, detail = reason.partition(" · ")
+        return title, detail
     if data.get("paused") and not reason.startswith("pausing"):
         return "Paused", "Run songe resume to continue"
     if reason.startswith("pausing · "):
@@ -352,20 +357,80 @@ def gguf_untrainable(architecture):
     )
 
 
+OFFER_MARK = "download from Hugging Face · songe models "
+
+
+def gguf_original_offer(repo, size, model):
+    """Training needs the GGUF's original weights; nothing is fetched before
+    the user says so."""
+    return f"train from {repo} · about {size} {OFFER_MARK}{model} download"
+
+
+def whole_gb(count):
+    return f"{count / 1e9:.0f} GB" if count >= 1e9 else f"{count / 1e9:.1f} GB"
+
+
+def original_download_notice(plan):
+    """What songe models <model> download is about to do, before it asks."""
+    login = (
+        "using your Hugging Face login"
+        if plan.get("token")
+        else "without a Hugging Face login"
+    )
+    return (
+        f"This downloads {plan['repo']} (about {whole_gb(plan['bytes'])}) from "
+        f"Hugging Face (huggingface.co), {login}, into {plan['folder']}. "
+        f"{whole_gb(plan['free'])} free there. Songe will train from it instead "
+        f"of {plan['gguf']}. The download starts with the next Deep Dream; "
+        "songe status and the dashboard show its progress."
+    )
+
+
+def original_download_no_room(plan):
+    return (
+        f"Not enough free space to download {plan['repo']}: about "
+        f"{whole_gb(plan['needed'])} needed in {plan['folder']}, "
+        f"{whole_gb(plan['free'])} free there. Nothing was downloaded."
+    )
+
+
+def original_downloading(repo, done, total):
+    """The Now line and Flow line while the original weights download."""
+    amount = (
+        f"{done / 1e9:.0f} of {total / 1e9:.0f} GB" if total else whole_gb(done)
+    )
+    return f"Downloading {repo} from Hugging Face · {amount}"
+
+
+def original_downloaded(repo, size):
+    return (
+        f"Downloaded {repo} from Hugging Face · {whole_gb(size)}"
+        " · training starts from it"
+    )
+
+
+def original_download_stopped(repo, why):
+    return (
+        f"Download of {repo or 'the original weights'} from Hugging Face stopped"
+        f" · {why}"
+    )
+
+
 def model_problem(model):
     for item in [model, *(model.get("files") or [])]:
         reason = item.get("reason") or ""
         if item.get("support") == "unsupported" or item.get("status") == "unsupported":
-            if GGUF_MARK in reason:
+            if GGUF_MARK in reason or OFFER_MARK in reason:
                 return capitalize(reason) + "."  # says itself what is left
             if re.search("embedding", reason, re.I):
                 return (
                     "This model is for embeddings · Choose a chat model for learning."
                 )
-            if re.search(r"weights|not accessible", reason, re.I):
-                return "Local model files are unavailable · Download this model on this machine."
+            # Before "weights": the too-large reason says "weights alone need".
             if re.search("too large", reason, re.I):
                 return "This model is too large to train here · Choose a smaller model."
+            if re.search(r"weights|not accessible", reason, re.I):
+                return "Local model files are unavailable · Download this model on this machine."
             if re.search(r"adapter|format", reason, re.I):
                 return "This format cannot be trained directly · Choose the original model."
             return (
@@ -378,6 +443,20 @@ def model_problem(model):
         if re.search(r"fail|doctor|error", reason, re.I):
             return readable(reason) + " · Run songe doctor for help."
     return None
+
+
+# `songe sleep` on a machine with no GPU to train on (init: "records only").
+NO_TRAINING_GPU = "no GPU for training · Songe serves and records only"
+
+
+def cannot_learn(name, problem):
+    """`songe sleep` when no model can learn: the model's problem, in the
+    command line's lowercase."""
+    parts = problem.removesuffix(".").split(" · ")
+    return " · ".join(
+        [f"{name} can't learn"]
+        + [p[0].lower() + p[1:] if p[:2].istitle() else p for p in parts]
+    )
 
 
 DATA_NOUNS = {"train": "examples", "test": "conversations", "new": "new examples"}
@@ -710,6 +789,21 @@ def init_learning_line(learner=None, skipped=None):
     return f"auto-dream with {learner} · starts when idle · skipped {why}"
 
 
+def torch_missing_line(kind):
+    """`songe doctor`: a GPU Songe could train on, but no PyTorch for it."""
+    gpu = {"cuda": "NVIDIA", "rocm": "AMD"}[kind]
+    return (f"Training: {gpu} GPU found, PyTorch missing, so nothing learns"
+            " · fix: songe init (downloads the training runtime)")
+
+
+# `songe doctor`: Songe starts llama-server itself, and cannot find it.
+LLAMA_SERVER_MISSING = (
+    "llama-server: not found, so every request fails · install llama.cpp"
+    " (brew install llama.cpp, or a release from"
+    " https://github.com/ggml-org/llama.cpp/releases) so llama-server is on PATH"
+)
+
+
 def missing_packages_wait(requirements):
     """A quantized model that cannot train until packages are installed."""
     quoted = " ".join(f'"{r}"' for r in requirements)
@@ -882,3 +976,55 @@ def cloud_line(cloud):
         f"Cloud learning on · {cloud.get('model')} via {cloud.get('provider_label')}"
         f" · {spent} of {money(cloud.get('budget_usd'))} tonight"
     )
+
+
+def report_words():
+    """The page's words for a Deep Dream's report (ui/wording.json), so the
+    terminal says it the same way."""
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).parent / "ui" / "wording.json"
+    words = json.loads(path.read_text(encoding="utf-8"))
+    return words["report"] | {"reason": words["reason"]}
+
+
+def refused_line(row, words):
+    template = words["refused"].get(row.get("reason")) or words["refused"]["other"]
+    drift = row.get("drift")
+    return template.format(
+        strength=row.get("strength"), reason=words["reason"].get(row.get("reason"), row.get("reason")),
+        better=row.get("better"), worse=row.get("worse"),
+        drift=f"{drift:.3f}" if measured(drift) else "–", limit=f"{row.get('limit'):g}" if measured(row.get("limit")) else "–",
+    )
+
+
+def report_lines(report):
+    """A Deep Dream's report as terminal lines: why it was refused (one line
+    per strength tried), its drift from the original against the limit,
+    training and check time, then per habit the answers that followed it
+    before and after, the notes that left, and the user's words it came from."""
+    if not report:
+        return []
+    words = report_words()
+    lines = [refused_line(row, words) for row in report.get("refused") or []]
+    drift = report.get("drift")
+    if drift:
+        lines.append(words["drift"].format(
+            strength=drift["strength"], drift=f"{drift['drift']:.3f}", limit=f"{drift['limit']:g}"))
+    times = [words[k].format(time=duration(v)) for k, v in (report.get("times") or {}).items()
+             if k in ("train", "check") and measured(v)]
+    if times:
+        lines.append(" · ".join(times))
+    lines.append(words["title"].format(basis=words["basis"].get(report.get("basis"), report.get("basis"))))
+    for habit in report.get("habits") or []:
+        counts = words["habit"].format(**habit) if habit.get("of") else words["no_moment"]
+        tail = f" · {words['retired']}" if habit.get("retired") else ""
+        lesson = " ".join(str(habit.get("lesson") or "").split())
+        lesson = lesson if len(lesson) <= 80 else lesson[:79] + "…"
+        lines.append(f"  {counts:<11} {lesson}{tail}")
+        said = " ".join(str(habit.get("said") or "").split())
+        if said:
+            said = said if len(said) <= 80 else said[:79] + "…"
+            lines.append(f"  {'':<11} {words['said'].format(said=said)}")
+    return lines

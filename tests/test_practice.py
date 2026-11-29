@@ -575,3 +575,31 @@ def test_the_answer_with_the_note_is_the_plain_answer_changed_only_where_the_not
     assert noted and all("<reply>\nRun pip install requests." in c and "Change only what the note is about" in c for c in noted)
     kept = [r for r in rows if r["drop"] is None]
     assert kept and all(r["teacher_answer"]["content"] == writer.taught for r in kept)
+
+
+def test_a_scene_s_dotfiles_keep_their_names():
+    """A scene's files are held in memory under their path in the project. A
+    name that starts with a dot keeps it: .env is not env."""
+    from songe.practice.frame import Workspace
+
+    space = Workspace("/work/app", [
+        {"path": ".env", "content": "KEY=1\n"},
+        {"path": "env", "content": "not the dotfile\n"},
+        {"path": "./.github/workflows/ci.yml", "content": "on: push\n"},
+        {"path": "/work/app/src/main.py", "content": "print(1)\n"},
+        {"path": "/work/app2/other.py", "content": "beside the project\n"},
+    ])
+    assert sorted(space.files) == [
+        ".env", ".github/workflows/ci.yml", "env", "src/main.py", "work/app2/other.py"]
+    # The dotfile and the plain file are two files, each read by its own name.
+    assert space.files[space.rel(".env")] == "KEY=1\n"
+    assert space.files[space.rel("./.env")] == "KEY=1\n"
+    assert space.files[space.rel("/work/app/.env")] == "KEY=1\n"
+    assert space.files[space.rel("env")] == "not the dotfile\n"
+    assert space.rel("/work/app") == "" and space.rel("./") == "" and space.rel("") == ""
+    # Patterns: "./" is taken off, the dot of a name is not.
+    assert space.glob({"pattern": ".github/**"})[0] == "/work/app/.github/workflows/ci.yml"
+    assert space.glob({"pattern": "./src/*.py"})[0] == "/work/app/src/main.py"
+    assert space.find_lines(".env") == "./.env"
+    assert space.find_lines("./.github/*/*.yml") == "./.github/workflows/ci.yml"
+
