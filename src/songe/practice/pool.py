@@ -11,6 +11,7 @@
 
 import json
 
+from ..redact import redact_secrets_value
 from ..steps import digest
 
 # One signal in this many keeps its scenes out of training, so the check
@@ -59,7 +60,9 @@ def practice_steps(store, split="train"):
     waiting = not_admitted(store) if rows else set()
     steps = []
     for rowid, payload, tools in rows:
-        row = json.loads(payload)
+        # Redacted again as it is trained: a scene saved before scenes were
+        # redacted (practice.store.save) still never trains a secret.
+        row = redact_secrets_value(json.loads(payload))
         if not row.get("messages"):
             continue
         if (held_out(row["signal_id"], extra) or row["id"] in out_scenes) != (split == "held_out"):

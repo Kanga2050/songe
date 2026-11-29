@@ -46,7 +46,8 @@ without one, Songe proxies and records only.
   and the battery is fine, and stops the moment you are back.
 - **Private.** No account, no telemetry, no cloud unless you opt in: `songe
   cloud on` lets the nightly Dream ask a cloud model you choose, with secrets
-  redacted and a nightly budget. Songe never runs your tools.
+  redacted and a nightly budget. Keys and passwords in a conversation are
+  never learned. Songe never runs your tools.
 
 ## 📥 Install
 

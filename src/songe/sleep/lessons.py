@@ -5,6 +5,7 @@ import re
 import time
 from dataclasses import replace
 
+from ..redact import redact_secrets
 from ..steps import digest, revision_id, tool_outcome, user_signal, valid_action
 from .prompts import UnusableStep, render
 
@@ -305,7 +306,7 @@ def extract_lessons(store, backend, journal, steps, *, token_limit=None):
                 or len(re.split(r"[.!?。！？](?:\s|$)", text.rstrip(".!?。！？"))) > 1
             ):
                 return None
-            return group | {"text": text, "created": time.time()}
+            return group | {"text": redact_secrets(text), "created": time.time()}
 
         lesson = journal.unit("lesson-" + group["id"], phrase)
         if lesson:
