@@ -18,6 +18,12 @@ class Scheduler:
     def __init__(self):
         self.pressed = []
 
+    async def start(self):
+        pass
+
+    async def close(self):
+        pass
+
     async def dream(self, model, kind):
         self.pressed.append(model)
         if len(self.pressed) > 1:
