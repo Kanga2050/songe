@@ -347,32 +347,42 @@ mark.after { background: color-mix(in srgb, var(--p) 18%, transparent); }
 .cloud-calls li { padding: .375rem 0; border-bottom: 1px solid var(--line); }
 .cloud-preview { display: block; margin-top: .125rem; color: var(--faint); font: 400 .75rem/1.5 var(--mono); overflow-wrap: anywhere; }
 
-/* The Deep Dream panel: the lessons it trains, picked before it starts. The
-   default (start with the lessons shown) is the one large button. */
-.deep-panel { position: absolute; top: calc(100% + .5rem); right: 0; z-index: 21; display: flex; flex-direction: column; width: 26rem; max-height: 75vh; overflow: hidden; padding: 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--paper); box-shadow: 0 8px 24px rgba(0, 0, 0, .14); text-align: left; }
+/* The Deep Dream panel: a wide dialog over the page, the lessons it trains
+   picked before it starts. The default (start with the lessons shown) is the
+   one large button; only the lesson list scrolls, so Start stays in view. */
+.deep-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(28, 22, 52, .28); }
+.deep-panel { position: relative; display: flex; flex-direction: column; width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: hidden; padding: 1.5rem 1.75rem 1.25rem; border: 1px solid var(--line); border-radius: .875rem; background: var(--paper); color: var(--ink); box-shadow: 0 18px 48px rgba(0, 0, 0, .18); text-align: left; }
+.deep-panel:focus { outline: none; }
 .deep-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
-.deep-head h3 { margin: 0; font-size: 1rem; }
-.deep-about { margin: .25rem 0 .75rem; font-size: .8125rem; }
-.deep-unread { margin: 0 0 .75rem; padding: .5rem .625rem; border-radius: .5rem; background: var(--lav); font-size: .8125rem; }
-.deep-lessons { margin: 0 0 .875rem; padding: 0; list-style: none; border-top: 1px solid var(--line); }
-/* Many lessons scroll inside the panel; the Start button (the default) stays in view. */
+.deep-head h3 { margin: 0; font-size: 1.125rem; }
+.deep-about { margin: .375rem 0 1rem; font-size: .875rem; }
+.deep-unread { margin: 0 0 1rem; padding: .625rem .75rem; border-radius: .5rem; background: var(--lav); font-size: .875rem; }
+.deep-lessons { margin: 0 0 1rem; padding: 0; list-style: none; border-top: 1px solid var(--line); }
 .deep-panel > .deep-lessons { flex: 1 1 auto; min-height: 4rem; overflow-y: auto; }
 .deep-panel > :not(.deep-lessons) { flex: none; }
-.deep-lessons li { display: flex; align-items: baseline; gap: .5rem; padding: .5rem 0; border-bottom: 1px solid var(--line); font-size: .8125rem; }
-.deep-lessons li .text { flex: 1; }
-.deep-lessons li.off .text { opacity: .5; }
-.deep-lessons .evidence { font-size: .75rem; }
-.deep-start { position: relative; overflow: hidden; display: block; width: 100%; padding: .875rem 1rem; border: 0; border-radius: .625rem; background: var(--p); color: var(--paper); font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; }
+.lesson-row { display: flex; align-items: flex-start; gap: .75rem; padding: .75rem 0; border-bottom: 1px solid var(--line); font-size: .875rem; }
+.lesson-row input[type=checkbox] { margin-top: .2rem; }
+.lesson-main { flex: 1; display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+.lesson-text { max-width: 65ch; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lesson-row .evidence { font-size: .75rem; }
+.lesson-row .text-action { flex: none; margin-left: auto; font-size: .8125rem; }
+.lesson-row.off .lesson-main { opacity: .5; }
+.deep-start { position: relative; overflow: hidden; display: block; width: 100%; padding: 1rem; border: 0; border-radius: .625rem; background: var(--p); color: var(--paper); font: inherit; font-size: 1.0625rem; font-weight: 600; cursor: pointer; }
 .deep-start:hover, .deep-start:focus-visible { filter: brightness(1.08); outline: none; }
 .deep-start-label { position: relative; }
 .deep-progress { position: absolute; inset: 0 auto 0 0; width: 0; background: rgba(255, 255, 255, .28); animation-name: deep-fill; animation-timing-function: linear; animation-fill-mode: forwards; }
 @keyframes deep-fill { from { width: 0; } to { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .deep-progress { animation-name: none; width: 100%; } }
-.deep-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .625rem; font-size: .75rem; }
-.deep-auto { display: inline-flex; align-items: center; gap: .25rem; color: var(--muted); cursor: pointer; }
+.deep-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .75rem; font-size: .8125rem; }
+.deep-auto { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted); cursor: pointer; }
 .lesson-editing { flex-direction: column; align-items: stretch !important; }
 .lesson-edit { width: 100%; box-sizing: border-box; padding: .5rem; border: 1px solid var(--line); border-radius: .5rem; font: inherit; font-size: .8125rem; resize: vertical; }
 .edit-actions { display: flex; gap: .75rem; align-items: center; margin-top: .375rem; }
 .small-primary { padding: .3rem .75rem; border: 0; border-radius: .375rem; background: var(--p); color: var(--paper); font: inherit; font-size: .8125rem; cursor: pointer; }
 .lesson-list .text-action { margin-left: .5rem; font-size: .75rem; }
-@media (max-width: 640px) { .deep-panel { position: fixed; left: 1rem; right: 1rem; top: auto; bottom: 1rem; width: auto; max-height: 80vh; } }
+/* Phone: a bottom sheet. */
+@media (max-width: 640px) {
+  .deep-backdrop { align-items: flex-end; padding: 0; }
+  .deep-panel { width: 100%; max-height: 85vh; padding: 1.25rem 1rem 1rem; border-radius: 1rem 1rem 0 0; }
+}
+@media (prefers-color-scheme: dark) { .deep-backdrop { background: rgba(0, 0, 0, .55); } }

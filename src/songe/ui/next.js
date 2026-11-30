@@ -345,9 +345,12 @@ function deepLessonItem(model, l, pick) {
   if (editing === l.id) return lessonEditor(model, l);
   const box = pick ? el('input', {type: 'checkbox', 'aria-label': l.label, checked: l.off ? null : ''}) : null;
   if (box) box.addEventListener('change', () => control('lesson_off', {model, id: l.id, off: !box.checked}));
-  return el('li', {class: l.off ? 'off' : null}, box,
-    el('span', {class: 'text'}, pick ? l.text : l.label,
-      el('span', {class: 'muted evidence'}, ` · ${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}`)),
+  // The whole lesson, clamped to three lines (all of it in the editor), its
+  // evidence a muted line under it; the checkbox and Edit at the sides.
+  return el('li', {class: `lesson-row${l.off ? ' off' : ''}`}, box,
+    el('div', {class: 'lesson-main'},
+      el('span', {class: 'lesson-text', title: l.text}, l.text),
+      el('span', {class: 'muted evidence'}, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}`)),
     pick ? el('button', {type: 'button', class: 'text-action', onclick: () => startEditing(l)}, W.lesson_edit) : null);
 }
 
@@ -359,7 +362,7 @@ let panelShown = null;        // model id whose panel the last render drew
 const COUNTDOWN_MS = 3000;
 function stopCountdown() { if (countdown) { clearTimeout(countdown.timer); countdown = null; } }
 function openDeep(id) {
-  deepPanel = id; deepPick = false; editing = null; stopCountdown();
+  deepPanel = id; deepPick = false; editing = null; focusPanel = true; stopCountdown();
   if (last?.status?.settings?.deep_auto_start) {
     countdown = {model: id, start: Date.now(), lessons: last?.models?.[id]?.deep_lessons?.on, timer: setTimeout(() => {
       const model = countdown?.model;
@@ -377,9 +380,12 @@ function keepCountdown(id, ml, mode) {
   if (countdown?.model !== id) return;
   if (mode !== 'dream' || deepPanel !== id || ml?.deep_lessons?.on !== countdown.lessons) stopCountdown();
 }
-function closeDeep() { stopCountdown(); deepPanel = null; editing = null; render(); }
+let focusPanel = false;       // move focus into the dialog once, when it opens
+// Focus goes back to the Dream button that opened the dialog.
+const backToDream = () => setTimeout(() => document.querySelector('button.dream')?.focus(), 0);
+function closeDeep() { stopCountdown(); deepPanel = null; editing = null; render(); backToDream(); }
 // A started Deep Dream says what it does (or why it cannot) like a press did.
-function startDeep(id) { stopCountdown(); deepPanel = null; editing = null; control('dream', {model: id, kind: 'deep'}); }
+function startDeep(id) { stopCountdown(); deepPanel = null; editing = null; backToDream(); control('dream', {model: id, kind: 'deep'}); }
 async function setAutoStart(on) {
   const r = await fetch('/api/settings', {method: 'PATCH', headers: {'content-type': 'application/json'}, body: JSON.stringify({deep_auto_start: on})});
   if (!r.ok) say(fill(W.control_failed, {error: (await r.json().catch(() => ({}))).error || failed(r)}), true);
@@ -395,7 +401,8 @@ function deepPanelView(id, ml) {
     counting ? el('span', {class: 'deep-progress', 'aria-hidden': 'true',
       style: `animation-duration:${COUNTDOWN_MS}ms;animation-delay:-${Math.min(Date.now() - countdown.start, COUNTDOWN_MS)}ms`}) : null,
     el('span', {class: 'deep-start-label'}, d.on ? fill(W.deep_start, {lessons: plural(d.on, 'lessons')}) : W.deep_start_none));
-  return el('div', {class: 'deep-panel', role: 'dialog', 'aria-label': W.dream_kinds.deep.title, onclick: halt},
+  const dialog = el('div', {class: 'deep-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': W.dream_kinds.deep.title,
+    tabindex: '-1', onclick: e => { e.stopPropagation(); halt(); }},
     el('div', {class: 'deep-head'},
       el('h3', {}, W.dream_kinds.deep.title, el('span', {class: 'kind-time'}, ` · ${W.dream_kinds.deep.time}`)),
       el('button', {type: 'button', class: 'notice-close', 'aria-label': W.close, onclick: e => { e.stopPropagation(); closeDeep(); }}, '×')),
@@ -411,6 +418,9 @@ function deepPanelView(id, ml) {
       el('button', {type: 'button', class: 'text-action', onclick: e => { e.stopPropagation(); stopCountdown(); deepPick = !deepPick; editing = null; render(); }},
         deepPick ? W.deep_pick_done : fill(W.deep_pick, {off: d.lessons.length - d.on ? fill(W.deep_off_count, {n: d.lessons.length - d.on}) : ''})),
       el('label', {class: 'deep-auto'}, auto, ` ${W.deep_auto_start}`)));
+  if (focusPanel) { focusPanel = false; setTimeout(() => dialog.focus(), 0); }
+  // A wide dialog over the page; a click on the backdrop closes it.
+  return el('div', {class: 'deep-backdrop', onclick: e => { if (e.target === e.currentTarget) closeDeep(); }}, dialog);
 }
 function quickReport(entry, {card = false, done = null, lessons = [], model = null} = {}) {
   const added = entry.changes?.added || [];
