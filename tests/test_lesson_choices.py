@@ -132,8 +132,12 @@ async def test_the_controls_turn_lessons_off_edit_them_and_save_the_auto_start(c
         assert saved.json()["deep_auto_start"] is True
         assert (await client.patch("/api/settings", json={"deep_auto_start": "yes"})).status_code == 400
         state = (await client.get("/api/state")).json()
-    panel = next(m for m in state["cycle"]["models"].values() if m)["deep_lessons"]
+    model = next(m for m in state["cycle"]["models"].values() if m)
+    panel = model["deep_lessons"]
     assert panel["on"] == 1 and {lesson["text"] for lesson in panel["lessons"]} == {"Use commits.", READMES}
+    # The Now line's count comes from the same list as the panel: they agree.
+    assert model["waiting"]["total"] == panel["on"] == 1
+    assert [w["id"] for w in model["waiting"]["lessons"]] == [lesson["id"] for lesson in panel["lessons"] if not lesson["off"]]
 
 
 # ---- Reading in short pauses ----

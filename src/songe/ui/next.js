@@ -382,7 +382,7 @@ function deepPanelView(id, ml) {
       el('button', {type: 'button', class: 'text-action', onclick: e => { e.stopPropagation(); stopCountdown(); control('read', {model: id}); }}, W.deep_read_first),
       el('span', {class: 'muted'}, ` ${W.deep_or_without}`)) : null,
     d.lessons.length
-      ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, (deepPick ? d.lessons : d.lessons.filter(l => !l.off)).map(l => deepLessonItem(id, l, deepPick)))
+      ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, d.lessons.map(l => deepLessonItem(id, l, deepPick)))
       : el('p', {class: 'empty'}, W.deep_none),
     start,
     el('div', {class: 'deep-foot'},
