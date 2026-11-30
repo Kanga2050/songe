@@ -197,12 +197,18 @@ async def teacher_reply(reader, row, draft=None, **how):
 
     how = {"max_tokens": ANSWER_TOKENS} | how
     try:
-        return await reader.reply(practice_messages(row["messages"], row["teacher_note"], draft=draft), **how)
+        return await reply(reader, row, practice_messages(row["messages"], row["teacher_note"], draft=draft), **how)
     except httpx.HTTPStatusError as exc:
         if not 400 <= exc.response.status_code < 500:
             raise
         # A chat template that takes no second user message in a row.
-        return await reader.reply(practice_messages(row["messages"], row["teacher_note"], merged=True, draft=draft), **how)
+        return await reply(reader, row, practice_messages(row["messages"], row["teacher_note"], merged=True, draft=draft), **how)
+
+
+async def reply(reader, row, messages, **how):
+    if row.get("tools"):
+        return await reader.reply_action(messages, tools=row["tools"], **how)
+    return await reader.reply(messages, **how)
 
 
 def lost_in_reasoning(answer):
@@ -226,7 +232,7 @@ async def two_answers(row, reader):
 
     first = getattr(reader, "reply_how", 0)
     for how in range(first, len(HOW_ASKED)):
-        plain = await reader.reply(row["messages"], **({"max_tokens": ANSWER_TOKENS} | HOW_ASKED[how]))
+        plain = await reply(reader, row, row["messages"], **({"max_tokens": ANSWER_TOKENS} | HOW_ASKED[how]))
         # The answer with the note is the plain one changed only where the
         # note asks: a format correction must not shorten the content.
         taught = await teacher_reply(reader, row, draft=visible(plain["content"]) or None, **HOW_ASKED[how])
@@ -259,10 +265,20 @@ async def changes(row, signal, reader):
     from .prompts import CHANGES
 
     plain, taught = await two_answers(row, reader)
-    before, after = ({"text": a["content"], "tool_calls": []} for a in (plain, taught))
+    before, after = ({"text": a["content"], "tool_calls": a.get("tool_calls") or []} for a in (plain, taught))
     why = {"plain": shown(before, 300), "taught": shown(after, 300)}
-    if not visible(after["text"]) or visible(before["text"]) == visible(after["text"]):
+    from ..steps import digest, valid_action
+
+    def action_key(answer):
+        return digest([visible(answer["text"]), [c.get("function") for c in answer["tool_calls"]]])
+
+    if not (visible(after["text"]) or after["tool_calls"]) or action_key(before) == action_key(after):
         return False, why | {"changes": "same"}, taught
+    if row.get("tools") and (
+        not valid_action({"tool_calls": after["tool_calls"]}, row["tools"])
+        or not taught["finished"] and not after["tool_calls"] and re.search(r'<tool_call|<function=', after["text"])
+    ):
+        return False, why | {"changes": "invalid action"}, taught
     # The user's own words when there are any: the lesson is a model's
     # reading of them, and a 4B reader's can miss the point ("Just the code."
     # became "ensure all explanatory text is complete").
@@ -285,7 +301,7 @@ async def changes(row, signal, reader):
     return "after" in picks and "before" not in picks, why, taught
 
 
-async def check(row, signal, items, reader, lessons, *, plain=False):
+async def check(row, signal, items, reader, lessons, *, plain=False, agent_answers=False):
     """The check results of one scene, its drop code (None when kept) and why.
     plain: a plain chat's scene (see the module docstring)."""
     scene, c = row["scene"], {}
@@ -328,5 +344,18 @@ async def check(row, signal, items, reader, lessons, *, plain=False):
             "real" if c["matters"] else "neither" if answer.get("answer") == "neither" else "placebo"
         )
         why["matters_why"] = answer.get("why")
+        if c["matters"] and agent_answers:
+            c["changes"], found, taught = await changes(row, signal, reader)
+            why.update(found)
+            if c["changes"]:
+                keep_answer(row, taught)
     drop = next((k for k in ORDER if c[k] is False), None)
     return c, drop, why
+
+
+def keep_answer(row, answer):
+    from ..quick import visible
+
+    text = visible(answer["content"]) if answer["reasoned"] else answer["content"]
+    row["teacher_answer"] = {"content": text, "finished": answer["finished"],
+                             **({"tool_calls": answer["tool_calls"]} if answer.get("tool_calls") else {})}

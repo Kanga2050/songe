@@ -90,7 +90,7 @@ def served_switches(store, recent=20):
     return {"enable_thinking": False} if answers and not with_reasoning else {}
 
 
-def render(tokenizer, messages, tools, **template):
+def render(tokenizer, messages, tools, *, add_generation_prompt=True, **template):
     """The chat template's tokens; `template` passes extra template switches
     (enable_thinking=False for a short judge's answer; templates ignore
     switches they do not know). The switches of the user's server (SERVED)
@@ -102,7 +102,7 @@ def render(tokenizer, messages, tools, **template):
             tools=tools or None,
             tokenize=True,
             return_dict=False,
-            add_generation_prompt=True,
+            add_generation_prompt=add_generation_prompt,
             **template,
         )
     except Exception as exc:
@@ -364,6 +364,8 @@ def answer_tokens(tokenizer, step, config):
     template's end of turn when the answer was complete and fits. None for a
     step without one: a real step, an agent's scene, a scene from before."""
     answer = step.get("teacher_answer") or {}
+    if answer.get("tool_calls"):
+        return action_tokens(tokenizer, step, answer, config)
     text = answer.get("content")
     if not isinstance(text, str) or not text.strip():
         return None
@@ -374,6 +376,34 @@ def answer_tokens(tokenizer, step, config):
         return ids[: config.forced_tokens] or None
     end = turn_end(tokenizer, step)
     return ids + ([end] if end is not None else [])
+
+
+def action_tokens(tokenizer, step, answer, config):
+    """A cached teacher action in the model's native tool-call template."""
+    action = {"role": "assistant", "content": answer.get("content") or "",
+              "tool_calls": copy.deepcopy(answer["tool_calls"])}
+    try:
+        for call in action["tool_calls"]:
+            function = call["function"]
+            if isinstance(function.get("arguments"), str):
+                function["arguments"] = json.loads(function["arguments"])
+        before = list(render(tokenizer, step["context"], step.get("tools", [])))
+        full = list(render(tokenizer, step["context"] + [action], step.get("tools", []), add_generation_prompt=False))
+        if full[:len(before)] == before:
+            ids = full[len(before):]
+        else:
+            a, b = tokenizer.decode(before), tokenizer.decode(full)
+            if not b.startswith(a):
+                return None
+            ids = list(tokenizer.encode(b[len(a):], add_special_tokens=False))
+    except (UnusableStep, ValueError, TypeError, KeyError):
+        return None
+    ends = set(ending_tokens(tokenizer, step))
+    for at, token in enumerate(ids):
+        if token in ends:
+            ids = ids[:at + bool(answer.get("finished"))]
+            break
+    return ids[:config.forced_tokens] or None
 
 
 def answer_header(tokenizer, step):
