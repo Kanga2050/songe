@@ -253,17 +253,9 @@ def practice_messages(scene, note, *, merged=False, draft=None, tools=False):
     return messages
 
 
-def paired_prompts(
-    tokenizer,
-    step,
-    config,
-    hindsight=True,
-    *,
-    check_length=False,
-):
-    """Student: the exact context c. Teacher: the same c plus hindsight (DESIGN 3.3)."""
+def template_context(step):
+    """Decode logged tool arguments without changing the recorded context."""
     messages = copy.deepcopy(step["context"])
-    tools = step.get("tools", [])
     for message in messages:
         content = message.get("content")
         if isinstance(content, list):
@@ -280,6 +272,20 @@ def paired_prompts(
                     raise UnusableStep("Malformed logged tool arguments") from exc
     if not messages:
         raise UnusableStep("Empty context")
+    return messages
+
+
+def paired_prompts(
+    tokenizer,
+    step,
+    config,
+    hindsight=True,
+    *,
+    check_length=False,
+):
+    """Student: the exact context c. Teacher: the same c plus hindsight (DESIGN 3.3)."""
+    messages = template_context(step)
+    tools = step.get("tools", [])
     h = step.get("hindsight", []) if hindsight else []
     observations = (
         {
@@ -343,7 +349,7 @@ def turn_end(tokenizer, step):
         full = list(
             render(
                 tokenizer,
-                [*step["context"], {"role": "assistant", "content": MARK}],
+                [*template_context(step), {"role": "assistant", "content": MARK}],
                 step.get("tools", []),
             )
         )
@@ -388,12 +394,7 @@ def action_tokens(tokenizer, step, answer, config):
             function = call["function"]
             if isinstance(function.get("arguments"), str):
                 function["arguments"] = json.loads(function["arguments"])
-        context = copy.deepcopy(step["context"])
-        for message in context:
-            for call in message.get("tool_calls") or []:
-                function = call["function"]
-                if isinstance(function.get("arguments"), str):
-                    function["arguments"] = json.loads(function["arguments"])
+        context = template_context(step)
         before = list(render(tokenizer, context, step.get("tools", [])))
         full = list(render(tokenizer, context + [action], step.get("tools", []), add_generation_prompt=False))
         if full[:len(before)] == before:
@@ -421,11 +422,11 @@ def answer_header(tokenizer, step):
     prompt where the model never writes text. Empty when the template opens
     the turn in the generation prompt (most templates) or cannot be read."""
     try:
-        base = list(render(tokenizer, step["context"], step.get("tools", [])))
+        base = list(render(tokenizer, template_context(step), step.get("tools", [])))
         full = list(
             render(
                 tokenizer,
-                [*step["context"], {"role": "assistant", "content": MARK}],
+                [*template_context(step), {"role": "assistant", "content": MARK}],
                 step.get("tools", []),
             )
         )
