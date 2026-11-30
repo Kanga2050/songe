@@ -90,12 +90,15 @@ def test_removed_notes_stay_removed_after_synthesis_changes(config, store, opera
 
 
 class Router:
-    def __init__(self, answers):
+    def __init__(self, answers, saying=None):
+        self.saying = saying
         self.answers = iter(answers)
         self.prompts = []
 
     async def ask(self, prompt, schema, name, **kwargs):
         self.prompts.append(prompt)
+        if name == "note_say":
+            return self.saying or {"utterance": "", "text": ""}
         answer = next(self.answers)
         if isinstance(answer, Exception):
             raise answer
@@ -277,7 +280,8 @@ async def test_current_program_requirements_never_publish_as_assistant_rules(con
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("repeat_condition", [False, True])
-async def test_workflow_scope_applies_before_tools_reveal_the_item_condition(config, store, monkeypatch, repeat_condition):
+@pytest.mark.parametrize("keep_text", [False, True])
+async def test_workflow_scope_applies_before_tools_reveal_the_item_condition(config, store, monkeypatch, repeat_condition, keep_text):
     said = "refund confirmations go in @billing"
     source = {"id": "filing", "session": "mail", "item": 0, "source": "user", "text": said, "lesson": said, "revision": 1}
     monkeypatch.setattr(notes.timeline, "sessions", lambda db: {"mail": [1]})
@@ -289,7 +293,7 @@ async def test_workflow_scope_applies_before_tools_reveal_the_item_condition(con
     if repeat_condition:
         answers.append({"condition": "refund confirmation messages", "scope": "Requests to file refund confirmation messages"})
     answers.append({"condition": "refund confirmation messages", "scope": "Requests to file or move mail"})
-    router = Router(answers)
+    router = Router(answers, saying={"utterance": "", "text": text} if keep_text else None)
     router.think = set()
     assert await notes.prepare(store, router)
     quick.quick_dream(store, config)
@@ -337,7 +341,27 @@ async def test_entry_keeps_declared_client_boundaries_without_copying_example_co
     assert ("Cedar" in store.get(notes.KEY)["missing"]["scope"]) is for_client
 
 
-def test_equivalent_recurring_scopes_keep_newest_operational_wording(config, store):
+@pytest.mark.asyncio
+async def test_requested_acknowledgement_keeps_a_concrete_response(store, monkeypatch):
+    said = "from now on if you cant find the answer in my records, say that"
+    source = {"id": "missing", "session": "records", "item": 0, "source": "user", "text": said, "lesson": said, "revision": 1}
+    monkeypatch.setattr(notes.timeline, "sessions", lambda db: {"records": [1]})
+    monkeypatch.setattr(notes.reading, "signals", lambda store: [source])
+    monkeypatch.setattr(notes.reading, "load_session", lambda *args: ([], [{"kind": "user", "content": said}]))
+    utterance = "It is not in your records."
+    text = f'If the answer is missing from the supplied records, say "{utterance}" and avoid guessing.'
+    router = Router([interpretation(kind="procedure", text="Explicitly acknowledge absent answers in supplied records.",
+                                    scope="answers using supplied records", evidence="if you cant find the answer in my records, say that"),
+                     {"about": "assistant"}, {"condition": "the answer is missing from the supplied records",
+                                               "scope": "Requests to answer questions using supplied records"}],
+                    saying={"utterance": utterance, "text": text})
+    router.think = set()
+    assert await notes.prepare(store, router)
+    assert store.get(notes.KEY)["missing"]["text"] == text
+    assert notes.normal(text) != notes.normal(said)
+
+
+def test_equivalent_recurring_scopes_keep_canonical_operational_wording(config, store):
     first = interpretation(kind="procedure", durability="recurring", scope="questions answered from supplied notes",
                            text="State explicitly when the supplied notes do not contain the answer.", _same="a")
     second = first | {"scope": "answers grounded in supplied source notes",
@@ -346,7 +370,7 @@ def test_equivalent_recurring_scopes_keep_newest_operational_wording(config, sto
     signal(store, "b", "its not in my notes, then say that", second, "two", revision=2)
     quick.quick_dream(store, config)
     assert len(quick.active(store)) == 1
-    assert quick.active(store)[0]["text"] == second["text"]
+    assert quick.active(store)[0]["text"] == first["text"]
 
 
 @pytest.mark.parametrize("operation", ["remove", "off"])

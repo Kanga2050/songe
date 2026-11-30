@@ -791,6 +791,7 @@ ANSWERS = {
     "note_kind": {"kind": "none", "durability": "none", "text": "", "scope": "", "evidence": "", "identity": ""},
     "note_same": {"same": 0},
     "note_target": {"about": "assistant"},
+    "note_say": {"utterance": "", "text": ""},
     "note_entry": {"condition": "", "scope": "Requests to edit project files"},
     "dream": None,  # filled below
     "matters": {"why": "it is about this file", "answer": "A"},
