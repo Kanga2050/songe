@@ -492,6 +492,8 @@ def _probe_agent(store, settings):
     info = agents.detect(settings.provider, fresh=True, remembered=settings.agent_path)
     if not info["found"]:
         command = catalog.AGENTS[settings.provider]["command"]
+        if info["path"]:  # there, but `--version` did not run
+            return ProbeResult(False, f"{name} at {info['path']} did not run: {info.get('error') or 'no answer'}")
         return ProbeResult(False, f"{name} is not installed · no `{command}` found")
     settings = replace(settings, agent_path=info["path"])
     answers, _, failed = _probe_answers(store, settings, None)

@@ -185,8 +185,10 @@ def detect(provider: str, *, fresh: bool = False, remembered: str = "") -> dict:
                                   env=child_env(path))
             words = (done.stdout or done.stderr).strip().splitlines()
             info = {"found": done.returncode == 0, "path": path, "version": words[0][:80] if words else ""}
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+            if done.returncode != 0:
+                info["error"] = " ".join((done.stderr or done.stdout).split())[:200] or f"exit {done.returncode}"
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            info["error"] = str(exc)[:200]
     _found[provider] = {"remembered": remembered, "at": time.time(), "info": info}
     return info
 
