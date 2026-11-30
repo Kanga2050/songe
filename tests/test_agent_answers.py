@@ -191,3 +191,22 @@ def test_backfill_saves_finished_scenes_when_a_sibling_stops_or_fails(store, mon
             asyncio.run(practice.write_answers(store, AgentWriter(), None))
     assert [r["id"] for r in practice.wanted_answers(store)] == [first["id"]]
     assert practice.practice(store)[1]["teacher_answer"]["tool_calls"]
+
+
+@pytest.mark.parametrize("tool_target", [False, True])
+def test_cached_targets_preserve_end_tokens_after_a_logged_tool_history(tool_target):
+    history = [
+        {"role": "user", "content": "clear the old mail"},
+        {"role": "assistant", **action("archive_email", '{"id":"old"}')},
+        {"role": "tool", "content": "archived", "tool_call_id": "c"},
+        {"role": "user", "content": "and this one"},
+    ]
+    original = copy.deepcopy(history)
+    target = action("archive_email") if tool_target else {"content": "Ready for review.", "finished": True}
+    step = {"context": history, "tools": TOOLS, "teacher_answer": target}
+    tokenizer = ToolTokenizer()
+    end = prompts.turn_end(tokenizer, step)
+    assert end == tokenizer.eos_token_id
+    tokens = prompts.answer_tokens(tokenizer, step, Config(forced_tokens=1024))
+    assert tokens[-1] == end
+    assert history == original
