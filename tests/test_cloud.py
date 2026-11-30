@@ -917,3 +917,27 @@ def test_judged_rows_keep_who_decided_through_the_journal(store, provider, plain
     asked = len(provider.chats)
     judged.judge(LocalJudge("yes"), journal, steps, {"m1": OLD}, {"m1": NEW}, "scale-1.0", lambda: None, store=store)
     assert len(provider.chats) == asked  # a resumed Dream pays once
+
+
+def test_the_answer_in_use_is_judged_once_across_strengths(store, provider, plain_prompts):
+    """Each strength's candidate is new; the answer in use is the same one."""
+    from songe.sleep import judged
+
+    class Journal:
+        def __init__(self):
+            self.saved = {}
+
+        def unit(self, name, make):
+            if name not in self.saved:
+                self.saved[name] = make()
+            return self.saved[name]
+
+    turn_on(store)
+    provider.verdicts, provider.answered = ["no", "yes", "yes"], 0
+    journal, before = Journal(), {"m1": OLD}
+    asked = len(provider.chats)
+    one = judged.judge(LocalJudge("yes"), journal, [STEP], before, {"m1": NEW}, "scale-1.0", lambda: None, store=store)
+    half = {"text": "", "tool_calls": [{"name": "bash", "arguments": {"command": "git commit -m 'fix: shorter'"}}]}
+    two = judged.judge(LocalJudge("yes"), journal, [STEP], before, {"m1": half}, "scale-0.5", lambda: None, store=store)
+    assert len(provider.chats) - asked == 3  # old once, each candidate once
+    assert one[0]["outcome"] == two[0]["outcome"] == "win"
