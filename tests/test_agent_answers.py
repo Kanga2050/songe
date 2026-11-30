@@ -210,3 +210,32 @@ def test_cached_targets_preserve_end_tokens_after_a_logged_tool_history(tool_tar
     tokens = prompts.answer_tokens(tokenizer, step, Config(forced_tokens=1024))
     assert tokens[-1] == end
     assert history == original
+
+
+def test_action_comparison_sees_the_user_request_when_the_scene_ends_on_a_tool(monkeypatch):
+    row = scene()
+    asked = 'Only archive the newsletters; leave the invoice alone.'
+    row['messages'] = [
+        {'role': 'system', 'content': 'Mail assistant. ' * 500},
+        {'role': 'user', 'content': asked},
+        {'role': 'assistant', **action('delete_email')},
+        {'role': 'tool', 'content': 'm4 is a newsletter; m5 is an invoice.', 'tool_call_id': 'c'},
+    ]
+
+    async def two_answers(*args):
+        return action('delete_email'), action('archive_email')
+
+    class Judge:
+        def __init__(self):
+            self.prompts = []
+
+        async def ask(self, prompt, *args, **kwargs):
+            self.prompts.append(prompt)
+            first = prompt.split('Answer A:\n', 1)[1].split('\n\nAnswer B:', 1)[0]
+            return {'follows': 'A' if 'archive_email' in first else 'B'}
+
+    monkeypatch.setattr(checks, 'two_answers', two_answers)
+    judge = Judge()
+    assert asyncio.run(checks.changes(row, SIGNAL, judge))[0]
+    assert len(judge.prompts) == 2
+    assert all(asked in p and 'm5 is an invoice' in p for p in judge.prompts)

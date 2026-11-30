@@ -285,7 +285,17 @@ async def changes(row, signal, reader):
     # reading of them, and a 4B reader's can miss the point ("Just the code."
     # became "ensure all explanatory text is complete").
     guide = clip(signal.get("text") or "", 400).strip() or signal["lesson"]
-    request = clip(str(row["messages"][-1].get("content") or ""), 600)
+    if row.get("tools"):
+        # A tool result describes the state, not what the user authorized.
+        # Keep that request even when a long system prompt precedes it.
+        user = next((m for m in reversed(row["messages"]) if m.get("role") == "user"), {})
+        recent = [m for m in row["messages"][-3:] if m.get("role") != "system"]
+        request = (
+            "User request:\n" + clip(str(user.get("content") or ""), 1000)
+            + "\n\nRecent context:\n" + render_text(recent, limit=2000)
+        )
+    else:
+        request = clip(str(row["messages"][-1].get("content") or ""), 600)
     picks = []
     for swap in (False, True):
         a, b = (after, before) if swap else (before, after)
