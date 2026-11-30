@@ -63,6 +63,7 @@ def test_source_dependent_messages_include_new_evidence_and_use_smaller_batches(
     assert SIGNAL["lesson"] not in prompts[0] and "invented source excerpt" in prompts[0]
     assert "Do not copy real source facts" in prompts[0] and "same language" in prompts[0]
     assert "fully answerable" in prompts[0] and "does NOT state" in prompts[1]
+    assert '"Context:" on its own line' in prompts[0] and '"Question:"' in prompts[0]
 
 
 def test_contextless_new_scene_fails_before_any_teacher_query(store):
