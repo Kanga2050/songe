@@ -101,3 +101,36 @@ def test_hindsight_configuration_keeps_its_existing_fingerprint(config):
     config.learning = "hindsight"
     previous = digest({key: getattr(config, key) for key in TRAINING_KEYS})
     assert training_fingerprint(config) == previous
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("loaded", [False, True])
+async def test_deep_checks_legacy_cached_feedback_before_training(config, store, monkeypatch, loaded):
+    from songe.models import registry
+    from songe.practice import store as practice
+    from tests.test_reading import scheduler_for
+
+    config.learning = "dreams"
+    registry.migrate(config, store)
+    registry.observe(config, store, "learner")
+    registry.set_learning(store, "learner", "all")
+    learner = store.scoped("learner")
+    add_signal(learner, "a", session="first", kind=None)
+    add_signal(learner, "b", session="second", kind=None)
+    assert len(lesson_signals(learner)) == 2  # the legacy evidence bar
+    # An upgraded store can have no unread conversations and a full practice
+    # cache. Neither condition proves that its feedback was interpreted.
+    monkeypatch.setattr(practice, "wanted", lambda *a: False)
+    scheduler, asked = scheduler_for(config, store, monkeypatch, ["learner"] if loaded else [])
+    monkeypatch.setattr(scheduler, "missing_packages", lambda *a: [])
+    await scheduler.read_sessions(practice=True, only="learner")
+    assert learner.get(notes.KEY) is not None
+    assert lesson_signals(learner) == []
+    if loaded:
+        # These fixture signals have no reconstructable original turns.
+        # Preparation must examine them and save its rejection, rather than
+        # merely marking all interpretations pending.
+        assert set(learner.get(notes.KEY)) == {"a", "b"}
+        assert all(n["kind"] == "none" for n in learner.get(notes.KEY).values())
+    else:
+        assert asked == []  # defer raw feedback while its model is unavailable
