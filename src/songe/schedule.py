@@ -3270,6 +3270,7 @@ class ModelScheduler(Scheduler):
                             learner, reader, per_signal,
                             kept=volume.practice_kept, most=volume.practice_written_max,
                             contrast=volume.practice_contrast, seconds=volume.practice_seconds,
+                            **({"agent_answers": True} if volume.practice_agent_answers else {}),
                         )
                         self.practice_failures, self.practice_failing_since = 0, None
                         reader.log_stats("practice")
