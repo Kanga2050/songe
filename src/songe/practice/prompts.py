@@ -4,6 +4,7 @@ scripts/dream/generate.py, v4: lesson plus a short summary of the original,
 never its step-by-step source, which the model copied).
 """
 
+import copy
 
 from ..reading.timeline import clip
 
@@ -217,6 +218,31 @@ def tools_section(request_tools, tools):
         return NO_TOOLS
     return "The agent's tools (it also has others):\n" + tool_lines(tools)
 
+
+# Names of file and shell tools a scene's generic steps map to (frame.py).
+FILE_TOOLS = {
+    "read", "grep", "glob", "write", "edit", "shell", "execute", "bash", "terminal", "view",
+    "read_file", "write_file", "create_file", "run_shell_command", "run_command", "execute_command",
+}
+
+
+
+def scene_schema(request_tools, tools):
+    """A service agent has exactly its listed tools, not the generic file
+    tools used by the scene template. Keep those aliases for file agents,
+    where frame translates them to the agent's names (read to Read, etc.).
+    """
+    names = {str(t.get("function", {}).get("name", "")).lower() for t in request_tools or []}
+    if not request_tools or names & FILE_TOOLS:
+        return DREAM_SCHEMA
+    schema = copy.deepcopy(DREAM_SCHEMA)
+    allowed = sorted({""} | {name for t in tools
+                              if isinstance(name := t.get("function", {}).get("name"), str) and name})
+    properties = schema["properties"]
+    for step in (properties["steps"]["items"], properties["right_steps"]["items"],
+                 properties["moment"]["properties"]["step"]):
+        step["properties"]["tool"]["enum"] = allowed
+    return schema
 
 def tool_lines(tools):
     out = []
