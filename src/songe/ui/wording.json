@@ -81,6 +81,10 @@
     "answers_right": [
       "answer it already got right",
       "answers it already got right"
+    ],
+    "corrections": [
+      "correction",
+      "corrections"
     ]
   },
   "signal_type": {
@@ -512,5 +516,27 @@
       "not_better": "{strength} not better: better {better}, worse {worse}",
       "other": "{strength} {reason}"
     }
-  }
+  },
+  "lesson_yours": "your words",
+  "lesson_edit": "Edit",
+  "lesson_edit_label": "The lesson, in your words",
+  "lesson_edit_about": "Your words are used in the prompt and in practice from now on",
+  "lesson_save": "Save",
+  "lesson_cancel": "Cancel",
+  "lesson_off": "Turn off",
+  "lesson_off_title": "Leave this lesson out of every Dream until you turn it on again",
+  "lesson_is_off": "off",
+  "lesson_evidence": "from {corrections} in {conversations}",
+  "deep_about": "Practises and trains these lessons; used only if it passes its checks",
+  "deep_starting": "Starting with these lessons · click anywhere here to stop and pick",
+  "deep_start": "Start Deep Dream · {lessons}",
+  "deep_start_none": "Start Deep Dream",
+  "deep_none": "No lessons waiting yet · they appear as your conversations are read",
+  "deep_unread": "{conversations} not read yet",
+  "deep_read_first": "Read them first",
+  "deep_or_without": "or start without them",
+  "deep_pick": "Edit lessons{off}",
+  "deep_off_count": " · {n} off",
+  "deep_pick_done": "Done editing",
+  "deep_auto_start": "Always start with these lessons"
 }

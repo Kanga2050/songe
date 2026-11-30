@@ -94,7 +94,7 @@ def practice_steps(store, split="train"):
 def not_admitted(store):
     """Ids of the lesson signals that may not be learned now (quick.admitted
     is the rule): a one-off correction that has not come up again, a lesson
-    the user took out of the prompt. Their scenes, written by an earlier
+    the user took out of the prompt or turned off (lessons.set_off). Their scenes, written by an earlier
     version or before the note was removed, are kept and not trained."""
     from ..reading.store import signals
     from .store import LESSON_TYPES, lesson_signals

@@ -73,19 +73,26 @@ def clusters(signals, have=None):
     return out
 
 
-def lesson_signals(store):
+def lesson_signals(store, *, with_off=False):
     """The signals Deep Dream practises: those of LESSON_TYPES with the
     evidence a note needs, and no others (quick.admitted, one bar for both).
     A lesson that does not fit the prompt (one kind of task) is practised
-    all the same."""
+    all the same. The user's wording replaces a read lesson, and a lesson
+    the user turned off is left out (with_off: kept, for the lesson list)."""
+    from .. import lessons
     from ..quick import admitted, evidenced
     from ..reading.store import signals
 
     allowed = {i for cluster in admitted(store, fits=evidenced) for i in cluster["signals"]}
-    return [
+    found = lessons.edited(store, [
         s for s in signals(store, types=LESSON_TYPES)
         if s.get("lesson") and s.get("exchanges") and s["id"] in allowed
-    ]
+    ])
+    off = set() if with_off else lessons.off_ids(store)
+    if not off:
+        return found
+    # A whole cluster stays out when any of its signals is off.
+    return [s for group in clusters(found) if not lessons.is_off(group, off) for s in group]
 
 
 def cluster_of(store):

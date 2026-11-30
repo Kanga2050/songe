@@ -679,9 +679,12 @@ def model_learning(config, store, model, activity=None):
         "versions": versions(store),
         # Quick Dream: the lessons in the prompt now, and its last run.
         "lessons": [
-            {k: lesson[k] for k in ("id", "text", "count", "added_at")}
+            {k: lesson[k] for k in ("id", "text", "count", "added_at")} | {"edited": bool(lesson.get("edited"))}
             for lesson in quick.active(store)
         ],
+        # What a Deep Dream would train, for the Dream panel and the lesson
+        # list (lessons.deep_lessons): {"lessons", "on", "unread"}.
+        "deep_lessons": deep_lessons(store),
         "quick": store.get("quick_last"),
         # The last Quick Dream check, also one that found nothing: {at, nothing_new}.
         "quick_checked": store.get("quick_checked"),
@@ -705,6 +708,15 @@ def model_learning(config, store, model, activity=None):
         # A pressed Deep Dream between its runs (measuring, then training): its step.
         "deep_waiting": deep_waiting(store, model, current),
     }
+
+
+def deep_lessons(store):
+    from . import lessons
+
+    try:
+        return lessons.deep_lessons(store)
+    except Exception:  # noqa: BLE001 - the panel is optional; the page must render
+        return {"lessons": [], "on": 0, "unread": 0}
 
 
 def training_window(config, saved):

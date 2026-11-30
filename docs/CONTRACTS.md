@@ -221,7 +221,14 @@ or by auto-dream:
   conversation three of its scenes are kept out, and at least half of them
   train. An undo lets
   absorbed notes come back.
-- Reading happens only inside a Dream. In idle moments (auto-dream on): after
+- Short pauses read alone (auto-dream on): after `idle_read_seconds` (12 s)
+  of quiet, with the learner's own model already loaded (never loaded for
+  it), new conversations are read into lessons, newest first, stopping the
+  moment a request arrives; no practice, no prompt lessons. So lessons are
+  there to see and pick before any Dream. Never while a Deep Dream is under
+  way (pressed, running, or its night ready or interrupted): neither idle
+  reading nor a Quick Dream starts beside it; conversations are still
+  recorded and a later Quick Dream reads them. After
   `quick_quiet_seconds`, an automatic Quick Dream (the newest unread
   conversations for at most `quick_read_seconds`, then the prompt lessons; a
   backlog is worked through by successive Quick Dreams and by Deep Dream);
@@ -231,7 +238,23 @@ or by auto-dream:
   So the version it trains is checked against the prompt the user will have,
   with the lessons of every conversation read. A Deep Dream under way resumes
   in any pause.
-- The cycle section carries `lessons` ([{id, text, count, added_at}]), `quick`
+- Lesson choices (`lessons.py`, per learner key `lesson_choices`: {"off":
+  [signal ids], "edits": {signal id: text}}). `{"action": "lesson_off", "model",
+  "id", "off": true|false}` turns a lesson off (or on): `id` is a prompt
+  lesson's id or any signal id of a Deep Dream lesson (its whole cluster).
+  Off, none of its signals is practised, its written scenes are not trained,
+  it leaves the prompt now (not as removed) and stays out of every later
+  Dream, a new correction on it included, until turned on.
+  `{"action": "edit_lesson", "model", "id", "text"}` (at most 600
+  characters): the user's wording replaces the read lesson for the prompt
+  (kept as written by later Quick Dreams) and for practice (its scenes are
+  dropped and written again from it); the short label derives from the full
+  text without cutting specifics. `{"action": "read", "model"}` reads the
+  waiting conversations now (the Deep Dream panel's "Read them first").
+- The cycle section carries `lessons` ([{id, text, count, added_at, edited}]),
+  `deep_lessons` ({lessons: [{id, text, label, corrections, conversations,
+  off, edited, scenes}], on, unread}: what a Deep Dream would practise and
+  train, off ones included and marked; `unread` conversations not read yet), `quick`
   (the last Quick Dream: {at, added, lessons, version, consolidated}) and
   `waiting` ({total, lessons: [{text, count}]}: lessons not in the prompt and
   not trained yet, for a Deep Dream). `forget` clears the lessons.
@@ -246,9 +269,17 @@ or by auto-dream:
     Dream's record loads from /api/cycles/<id>); "Now · N preferences in the
     prompt · M skills waiting for a Deep Dream · View";
   - a Quick Dream running: one line on top of the dashboard.
-  View opens a read-only panel, "What it has learned": the preferences in the
-  prompt and a collapsed "Waiting for a Deep Dream (N)". No editing for now:
-  lessons are Songe's decision (`remove_lesson` stays in the API, unused).
+  View opens "What it has learned": the preferences in the prompt (Edit, Turn
+  off, Remove) and a collapsed "Waiting for a Deep Dream (N)" with each
+  lesson's evidence, a checkbox (on/off) and Edit.
+  Dream → Deep Dream opens a panel instead of starting at once: the lessons
+  it will train (label, evidence), a note when conversations are not read
+  yet (Read them first, or start without them), one large "Start Deep Dream
+  · N lessons" button (the default), and "Edit lessons" (checkboxes and
+  wording; unchecking turns a lesson off for later Dreams too). The setting
+  `deep_auto_start` (PATCH /api/settings, in `settings`): "Always start with
+  these lessons": the panel shows, a bar fills the Start button for 3 s, then
+  the Deep Dream starts; any click in the panel stops the countdown.
 - The cycle section carries `dreams` ([{id, kind: quick|deep, at, seen, …}]:
   deep: outcome, reason, version, improved; quick: lessons, changes {added,
   reworded: [{before, after}], dropped}) and `quick_running`. A Quick Dream
