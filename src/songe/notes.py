@@ -15,7 +15,7 @@ from .reading import timeline
 from .steps import digest
 
 KEY = "typed_notes_v1"
-POLICY_VERSION = 6
+POLICY_VERSION = 7
 KINDS = {"style", "procedure", "fact"}
 CURRENT_PROJECT = re.compile(r"\b(?:this|that|(?:the )?current|same) (?:repo|repository|project|codebase|folder|app)\b", re.I)
 UNBOUND_SCOPE = re.compile(r"\b(?:this|that|current|same) (?:chat|conversation|tool|file|task|request)\b", re.I)
@@ -68,6 +68,10 @@ An implementation requirement, acceptance criterion or debugging constraint on t
 artifact behaviour, even if phrased as a conditional rule or useful in other programs. It must not become
 a standing assistant procedure. A clearly stated policy for future coding work can govern the assistant;
 the desired behaviour of the current function alone cannot. Do not infer future intent from usefulness.
+Choices about the assistant's ACTUAL tool actions on the user's behalf are assistant conduct, including
+how to file or categorize existing items and when to ask for approval. Their effects on files or messages
+do not make them artifact requirements. Artifact means the contents or behaviour of something being
+created or edited, such as a function implementation; calls inside that program are not the assistant's tools.
 Return {{"about": "assistant"}}, {{"about": "artifact"}}, or {{"about": "unclear"}}.
 Conversation: {context}
 User feedback: {said}
