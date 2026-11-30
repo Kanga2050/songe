@@ -36,6 +36,14 @@ if NAME == "claude":
         print(json.dumps({{"type": "result", "is_error": True, "result": "Claude AI usage limit reached|1764500000",
                           "api_error_status": 429}}))
         sys.exit(1)
+    if mode == "overloaded":
+        print(json.dumps({{"type": "result", "is_error": True, "api_error_status": 529,
+                          "result": "API Error: 529 Overloaded. Try again in a moment."}}))
+        sys.exit(1)
+    if mode == "keyring":
+        print("warning: could not read credentials from the keyring", file=sys.stderr)
+        print(json.dumps({{"type": "result", "is_error": True, "result": "Something went wrong"}}))
+        sys.exit(1)
     print(json.dumps({{"type": "result", "is_error": False, "result": answer, "total_cost_usd": 0.0123,
                       "usage": {{"input_tokens": 10, "cache_read_input_tokens": 1500, "cache_creation_input_tokens": 0,
                                 "output_tokens": 7}},
@@ -50,6 +58,8 @@ else:
     out = Path(argv[argv.index("-o") + 1])
     out.write_text(answer)
     print(json.dumps({{"type": "thread.started", "thread_id": "t"}}))
+    if mode == "warn":
+        print(json.dumps({{"type": "error", "message": "stream disconnected, retrying 1/5"}}))
     print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 22000, "cached_input_tokens": 21000,
                                                          "output_tokens": 9, "reasoning_output_tokens": 30}}}}))
 '''
@@ -94,6 +104,8 @@ def test_claude_code_runs_with_no_tools_hooks_or_session_and_the_prompt_on_stdin
     assert argv[:3] == ["-p", "--output-format", "json"]
     assert argv[argv.index("--tools") + 1] == ""
     assert "--strict-mcp-config" in argv and "--no-session-persistence" in argv
+    # No settings files: no CLAUDE.md instructions or memory come along.
+    assert argv[argv.index("--setting-sources") + 1] == ""
     assert json.loads(argv[argv.index("--settings") + 1]) == {"disableAllHooks": True}
     assert "--system-prompt" in argv and "--bare" not in argv and "--model" not in argv
     # The conversation flattened into one prompt on stdin, never in argv.
@@ -115,7 +127,8 @@ def test_a_chosen_model_is_passed(store, fakes):
 
 
 def test_codex_runs_read_only_ephemeral_in_a_temp_folder(store, fakes):
-    turn_on(store, "codex", accept_codex_file_access=True, model="gpt-6.2-sol")
+    settings, _ = turn_on(store, "codex", accept_codex_file_access=True, model="gpt-6.2-sol")
+    assert settings.budget_calls == 50  # about 22.5k tokens go in with each Codex call
     reply = cloud.complete(store, [{"role": "user", "content": "Is it right?"}], purpose="sfd")
     assert reply.text == '{"follows": "yes"}'
     call = fakes()[-1]
@@ -249,3 +262,70 @@ def test_cli_turns_codex_on_only_with_its_flag(store, fakes, monkeypatch, capsys
     assert command.main(SimpleNamespace(action="status"), store) == 0
     shown = capsys.readouterr().out
     assert "Codex can read files" in shown and "of 50 calls" in shown
+
+
+def test_the_test_button_runs_no_agent_before_its_acceptance(store, fakes):
+    cloud.update(store, {"provider": "codex"})
+    found = cloud.test(store)
+    assert not found.ok and "accept" in found.message and fakes() == []
+    cloud.update(store, {"accept_disclaimer": True, "accept_codex_file_access": True})
+    assert cloud.test(store).ok
+    # Claude Code's lines were never accepted: not run either.
+    cloud.update(store, {"provider": "claude-code"})
+    found = cloud.test(store)
+    assert not found.ok and "accept what is sent with Claude Code first" in found.message
+
+
+def test_another_providers_stop_does_not_carry_over(store, fakes, monkeypatch):
+    turn_on(store)
+    monkeypatch.setenv("FAKE_MODE", "limit")
+    with pytest.raises(cloud.Unavailable):
+        cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    turn_on(store, "codex", accept_codex_file_access=True)
+    assert cloud.available(store) and not cloud.summary(store)["limited"]
+
+
+def test_a_codex_warning_on_the_way_does_not_fail_a_completed_answer(store, fakes, monkeypatch):
+    turn_on(store, "codex", accept_codex_file_access=True)
+    monkeypatch.setenv("FAKE_MODE", "warn")
+    assert cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge").text == '{"follows": "yes"}'
+
+
+@pytest.mark.parametrize("mode", ["overloaded", "keyring"])
+def test_an_overloaded_or_odd_failure_fails_only_that_call(store, fakes, monkeypatch, mode):
+    turn_on(store)
+    monkeypatch.setenv("FAKE_MODE", mode)
+    with pytest.raises(cloud.Unavailable) as raised:
+        cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
+    assert "usage limit" not in raised.value.reason and "not logged in" not in raised.value.reason
+    settings = cloud.load(store)
+    assert settings.enabled and not cloud.summary(store)["limited"]
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    assert cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
+
+
+def test_a_cli_gone_missing_is_not_counted_and_stops_the_night(store, fakes, monkeypatch, tmp_path):
+    turn_on(store)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    agents._found.clear()
+    with pytest.raises(cloud.Unavailable, match="not installed"):
+        cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
+    row = ledger.calls(store)[-1]
+    assert row["sent"] is False and ledger.counted(store) == 0
+    state = cloud.available(store)
+    assert not state and "stopped for tonight" in state.reason
+
+
+def test_two_timeouts_in_a_row_stop_the_night(store, fakes, monkeypatch):
+    turn_on(store)
+    monkeypatch.setenv("FAKE_MODE", "slow")
+    real = agents.chat
+    monkeypatch.setattr(agents, "chat", lambda p, m, msgs: real(p, m, msgs, timeout=1))
+    with pytest.raises(cloud.Unavailable, match="did not answer"):
+        cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
+    assert cloud.available(store)  # one slow answer is not a pattern
+    with pytest.raises(cloud.Unavailable, match="did not answer"):
+        cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
+    state = cloud.available(store)
+    assert not state and "timed out twice · stopped for tonight" in state.reason

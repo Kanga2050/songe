@@ -7,9 +7,17 @@ Last checked 2026-11-25.
 """
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
-# API providers, then agent CLIs run with the user's own login (cloud/agents.py).
-PROVIDERS = ("openrouter", "custom", "claude-code", "codex")
-AGENT_PROVIDERS = ("claude-code", "codex")
+# Coding-agent CLIs run with the user's own login (cloud/agents.py): the one
+# place their names, commands, login hints and default nightly calls live.
+# Codex's default is lower: about 22.5k tokens go in with every call (live,
+# 2026-11-30), against about 1k for Claude Code.
+AGENTS = {
+    "claude-code": {"label": "Claude Code", "command": "claude", "login": "run `claude` then /login", "calls": 200},
+    "codex": {"label": "Codex", "command": "codex", "login": "run `codex login`", "calls": 50},
+}
+AGENT_PROVIDERS = tuple(AGENTS)
+# API providers, then the agent CLIs.
+PROVIDERS = ("openrouter", "custom", *AGENT_PROVIDERS)
 
 # (model id, label). The first one is the recommended default.
 CURATED = (
@@ -64,8 +72,8 @@ def base_url(provider: str, custom: str = "") -> str:
 def provider_label(provider: str, url: str = "") -> str:
     if provider == "openrouter":
         return "OpenRouter"
-    if provider in AGENT_PROVIDERS:
-        return {"claude-code": "Claude Code", "codex": "Codex"}[provider]
+    if provider in AGENTS:
+        return AGENTS[provider]["label"]
     from urllib.parse import urlparse
 
     return urlparse(url).hostname or "custom endpoint"

@@ -720,7 +720,8 @@ def test_cli_interactive_on(installed, provider, monkeypatch, capsys):
 
     from songe.log import Store
 
-    answers = iter(["y", "1", "2", "3"])  # accept, OpenRouter, model 2, $3
+    # OpenRouter, then accept what is sent to it, model 2, $3.
+    answers = iter(["1", "y", "2", "3"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": KEY)

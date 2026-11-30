@@ -933,7 +933,6 @@ def flow_line(stage, text):
 # substance changes: everyone who turned it on accepts the new text again.
 CLOUD_DISCLAIMER_VERSION = 2  # 2: practice scenes are sent too (practice/sfd); the judge's real excerpts named
 CLOUD_DISCLAIMER_TITLE = "Learn with a cloud model"
-AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
 # Accepted on its own (CLI --accept-codex-file-access, its own checkbox):
 # shown wherever Codex is chosen.
 CODEX_FILE_ACCESS = (
@@ -947,7 +946,7 @@ def cloud_disclaimer(terms_url="", provider=""):
     """What is sent, to whom and why, in plain words (CLI and page). An
     agent CLI provider (Claude Code, Codex) adds what using its login means;
     Codex's file access is a separate warning (CODEX_FILE_ACCESS)."""
-    agent = AGENT_NAMES.get(provider)
+    agent = _agent_name(provider)
     terms = (
         f"The provider's terms apply ({terms_url})."
         if terms_url
@@ -978,9 +977,15 @@ def cloud_disclaimer(terms_url="", provider=""):
     ]
 
 
+def _agent_name(provider):
+    from .cloud.catalog import AGENTS
+
+    return (AGENTS.get(provider) or {}).get("label")
+
+
 def agent_disclaimer(provider):
     """The lines an agent CLI provider adds to the disclaimer ([] for an API)."""
-    agent = AGENT_NAMES.get(provider)
+    agent = _agent_name(provider)
     if not agent:
         return []
     return [f"This uses your own {agent} login and its plan. Its terms on automated use and"

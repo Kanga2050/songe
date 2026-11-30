@@ -24,6 +24,8 @@ class CloudError(Exception):
         self.auth = auth
         self.status = status
         self.limit = limit  # a plan's usage limit (agent CLIs): stop for the night
+        self.sent = True  # False: it failed before anything left the machine
+        self.timeout = False
 
 
 @dataclass

@@ -392,6 +392,7 @@
     "provider_agent_files": "{name} (your login) · can read files",
     "model_agent_default": "blank for its default model",
     "budget_calls": "Calls per night",
+    "agent_accept": "Test or Save accepts these lines for {name}.",
     "on_line_agent": "{provider} (your login) · {used} of {budget} calls tonight",
     "base_url": "Base URL",
     "model": "Model",

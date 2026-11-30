@@ -7,9 +7,11 @@ stdin, in a fresh empty temporary folder (removed afterwards), with the
 environment Songe runs in and nothing added.
 
 - Claude Code: `claude -p --output-format json --tools ""` and no MCP
-  servers, hooks or saved session: with no tools it cannot read files (live:
-  a canary file's contents were out of reach). Not --bare: that turns off
-  the subscription login ("Not logged in").
+  servers, hooks, saved session or settings files: with no tools it cannot
+  read files (live: a canary file's contents were out of reach), and with
+  `--setting-sources ""` no CLAUDE.md instructions or memory come along
+  (live: a canary CLAUDE.md above the folder was quoted without it, not with
+  it). Not --bare: that turns off the subscription login ("Not logged in").
 - Codex: `codex exec --sandbox read-only --ephemeral`. Its shell can't be
   turned off, and the read-only sandbox blocks writing and network access by
   commands, not reading (live: it read a canary file outside its folder).
@@ -30,6 +32,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from .catalog import AGENTS
 from .client import CloudError, Reply
 
 TIMEOUT = 180  # seconds for one answer
@@ -39,19 +42,15 @@ SYSTEM = (
     " use tools, read files or run commands. Reply with the answer alone."
 )
 
-AGENTS = {
-    "claude-code": {"label": "Claude Code", "command": "claude", "login": "run `claude` then /login"},
-    "codex": {"label": "Codex", "command": "codex", "login": "run `codex login`"},
-}
-
+# What the CLIs say when the plan's limit is reached, or the login is
+# missing or expired. Anything else (overloaded, a 5xx) fails only that call.
 LIMIT = re.compile(
-    r"usage limit|rate.?limit|limit reached|limit exceeded|hit your limit|too many requests"
-    r"|quota|try again (?:at|in) |\b429\b",
+    r"usage limit|limit reached|hit your (?:usage )?limit|rate limit reached|out of extra usage",
     re.I,
 )
 LOGIN = re.compile(
-    r"not logged in|/login|please log ?in|codex login|unauthori[sz]ed|\b401\b|invalid api key"
-    r"|authentication|credentials|token (?:has )?expired|sign in",
+    r"not logged in|please run /login|run `?codex login|invalid api key|oauth token has expired"
+    r"|authentication_error",
     re.I,
 )
 
@@ -111,7 +110,8 @@ def flatten(messages) -> str:
 def command(provider: str, path: str, model: str, folder: Path) -> list[str]:
     if provider == "claude-code":
         cmd = [path, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
-               "--no-session-persistence", "--settings", '{"disableAllHooks": true}', "--system-prompt", SYSTEM]
+               "--no-session-persistence", "--setting-sources", "", "--settings", '{"disableAllHooks": true}',
+               "--system-prompt", SYSTEM]
         return cmd + (["--model", model] if model else [])
     cmd = [path, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-C", str(folder),
            "--json", "-o", str(folder / "answer.txt")]
@@ -123,9 +123,16 @@ def _failure(provider: str, text: str, status=None) -> CloudError:
     text = " ".join(str(text or "").split())
     if LIMIT.search(text) or status == 429:
         return CloudError(f"{name} usage limit reached · stopped for tonight", status=status, limit=True)
-    if LOGIN.search(text) or status in (401, 403):
+    if LOGIN.search(text) or status == 401:
         return CloudError(f"{name} is not logged in · {AGENTS[provider]['login']}", auth=True, status=status)
     return CloudError(f"{name} failed: {text[:160] or 'no answer'}", status=status)
+
+
+def _unsent(reason):
+    """A failure before anything left the machine."""
+    error = CloudError(reason)
+    error.sent = False
+    return error
 
 
 def _claude(stdout: str, stderr: str, code: int) -> Reply:
@@ -153,7 +160,7 @@ def _claude(stdout: str, stderr: str, code: int) -> Reply:
 
 
 def _codex(stdout: str, stderr: str, code: int, answer: Path) -> Reply:
-    usage, errors = {}, []
+    usage, errors, completed = {}, [], False
     for line in (stdout or "").splitlines():
         try:
             event = json.loads(line)
@@ -163,13 +170,15 @@ def _codex(stdout: str, stderr: str, code: int, answer: Path) -> Reply:
             continue
         kind = str(event.get("type") or "")
         if kind == "turn.completed":
-            usage = event.get("usage") or usage
+            usage, completed = event.get("usage") or usage, True
         elif kind in ("error", "turn.failed"):
             detail = event.get("message") or event.get("error") or ""
             errors.append(detail.get("message", "") if isinstance(detail, dict) else str(detail))
     text = answer.read_text(encoding="utf-8", errors="replace") if answer.exists() else ""
-    if errors or code != 0 or not text.strip():
-        raise _failure("codex", " ".join(errors) + " " + (stderr or "")[-600:] if (errors or code) else "no answer")
+    # An error event on the way (a retried stream) is only a warning when the
+    # turn still completed with an answer.
+    if not (completed and text.strip()):
+        raise _failure("codex", (" ".join(errors) + " " + (stderr or "")[-600:]).strip() or "no answer")
     return Reply(text=text.strip(), prompt_tokens=int(usage.get("input_tokens") or 0),
                  completion_tokens=int(usage.get("output_tokens") or 0)
                  + int(usage.get("reasoning_output_tokens") or 0),
@@ -182,7 +191,7 @@ def chat(provider: str, model: str, messages, *, timeout: float = TIMEOUT) -> Re
     info = detect(provider)
     name, executable = label(provider), AGENTS[provider]["command"]
     if not info["path"]:
-        raise CloudError(f"{name} is not installed · no `{executable}` on PATH")
+        raise _unsent(f"{name} is not installed · no `{executable}` on PATH")
     folder = Path(tempfile.mkdtemp(prefix="songe-cloud-"))
     try:
         try:
@@ -191,9 +200,11 @@ def chat(provider: str, model: str, messages, *, timeout: float = TIMEOUT) -> Re
                                   timeout=timeout, cwd=folder,
                                   env=dict(os.environ))
         except subprocess.TimeoutExpired as exc:
-            raise CloudError(f"{name} did not answer in {int(timeout)} seconds") from exc
+            error = CloudError(f"{name} did not answer in {int(timeout)} seconds")
+            error.timeout = True
+            raise error from exc
         except OSError as exc:
-            raise CloudError(f"{name} could not start: {exc.strerror or exc}") from exc
+            raise _unsent(f"{name} could not start: {exc.strerror or exc}") from exc
         if provider == "claude-code":
             reply = _claude(done.stdout, done.stderr, done.returncode)
         else:

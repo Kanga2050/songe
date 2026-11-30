@@ -99,9 +99,12 @@ it under Configure; no key). Songe runs it once per question, with the
 question on stdin, in an empty temporary folder that is removed afterwards.
 It uses your login and your plan: that plan's terms on automated use and on
 training another model with its answers apply, and the calls count against
-its limits. The budget is calls per night (default 200) instead of dollars;
+its limits. The budget is calls per night (default 200 for Claude Code, 50
+for Codex, which sends about 22k tokens with every question) instead of dollars;
 when the plan's usage limit is reached, Songe stops asking until the next
-night. Claude Code runs with no tools, so it can't read files. Codex can:
+night. Claude Code runs with no tools and none of your Claude Code settings or
+CLAUDE.md instructions, so it can't read files and your instructions stay
+out. Codex can:
 its read-only sandbox blocks writing and network access, not reading, and
 anything it reads goes to OpenAI without Songe's redaction, so choosing it
 needs a separate acceptance (`--accept-codex-file-access`).

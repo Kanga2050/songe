@@ -161,13 +161,15 @@ def choose_budget(args, current, interactive):
             continue
 
 
-def choose_budget_calls(args, current, interactive):
+def choose_budget_calls(args, current, provider, interactive):
     if args.budget_calls is not None:
         return args.budget_calls
+    # The agent's own default (Codex sends far more per call) unless it is the one set up.
+    default = current.budget_calls if current.provider == provider else catalog.AGENTS[provider]["calls"]
     if not interactive:
-        return current.budget_calls
+        return default
     while True:
-        answer = ask("Calls per night", str(current.budget_calls))
+        answer = ask("Calls per night", str(default))
         if answer.isdigit():
             return int(answer)
 
@@ -175,19 +177,18 @@ def choose_budget_calls(args, current, interactive):
 def turn_on(args, store):
     interactive = sys.stdin.isatty()
     current = load(store)
-    provider = args.provider or current.provider
+    # The provider first: what is accepted is every line for that provider
+    # (an agent CLI adds its login and plan), shown before the question.
+    provider = choose_provider(args, current, interactive)
     disclaimer(provider)
     if not args.accept_disclaimer:
         if not interactive:
             raise ValueError("Accept what is sent first · --accept-disclaimer")
-        answer = input("Send these moments to the provider you choose during Dreams? (y/N) ")
+        name = "your endpoint" if provider == "custom" else catalog.provider_label(provider)
+        answer = input(f"Send these moments to {name} during Dreams? (y/N) ")
         if answer.strip().lower() not in {"y", "yes"}:
             result("Nothing changed · cloud learning stays off")
             return 0
-    chosen = choose_provider(args, current, interactive)
-    if chosen != provider and agents.is_agent(chosen):
-        disclaimer(chosen)  # what this agent's login and plan add
-    provider = chosen
     changes = {
         "accept_disclaimer": True,
         "provider": provider,
@@ -204,7 +205,7 @@ def turn_on(args, store):
                 result("Nothing changed · cloud learning stays off")
                 return 0
             changes["accept_codex_file_access"] = True
-        changes["budget_calls"] = choose_budget_calls(args, current, interactive)
+        changes["budget_calls"] = choose_budget_calls(args, current, provider, interactive)
     else:
         changes["base_url"] = choose_base_url(args, current, provider, interactive)
         key = choose_key(store, interactive)

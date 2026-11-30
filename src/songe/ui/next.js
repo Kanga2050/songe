@@ -1220,7 +1220,12 @@ async function cloudSetup(enabling, details = null) {
   codexOk.checked = Boolean(s.codex_files_accepted);
   const agentLines = el('ul', {class: 'cloud-disclaimer'});
   const codexBox = el('label', {class: 'cloud-warning'}, codexOk, ' ', el('span', {}, details.codex_warning || ''));
-  const agentNote = el('div', {class: 'cloud-note'}, agentLines, codexBox);
+  const acceptNote = el('p', {class: 'muted'});
+  const agentNote = el('div', {class: 'cloud-note'}, agentLines, acceptNote, codexBox);
+  // An agent's lines are accepted here (Test or Save) when they were not yet
+  // for it; the rest of the disclaimer must already be accepted, or this is turning on.
+  const needsAccept = () => isAgent() && (enabling || s.disclaimer_seen)
+    && (provider.value !== s.provider || !s.disclaimer_accepted);
   const baseUrl = el('input', {type: 'url', placeholder: 'https://…/v1', value: s.base_url || ''});
   const known = details.models.map(m => m.id);
   const pick = el('select', {}, details.models.map(m => el('option', {value: m.id}, m.label)), el('option', {value: ''}, C.model_other));
@@ -1238,8 +1243,19 @@ async function cloudSetup(enabling, details = null) {
   const pickField = field(C.model, pick, provider.value !== 'openrouter');
   const keyField = el('div', {class: 'cloud-field'}, el('span', {class: 'label'}, C.key), keyNow, key);
   const budgetField = field(C.budget, budget), callsField = field(C.budget_calls, budgetCalls);
+  let shown = provider.value;
   const sync = () => {
     const agent = isAgent(), chosen = agents.find(a => a.id === provider.value);
+    if (provider.value !== shown) {
+      // Another provider: the saved model and calls belong to the saved one
+      // (an OpenRouter id given to claude --model fails).
+      const saved = provider.value === s.provider;
+      if (agent || s.kind === 'agent') typed.value = saved ? (s.model || '') : '';
+      if (agent) budgetCalls.value = String(saved ? s.budget_calls : (chosen?.calls ?? 200));
+      shown = provider.value;
+    }
+    acceptNote.textContent = needsAccept() ? fill(C.agent_accept, {name: chosen?.label || ''}) : '';
+    acceptNote.hidden = !acceptNote.textContent;
     custom.hidden = provider.value !== 'custom'; pickField.hidden = provider.value !== 'openrouter';
     typedField.hidden = provider.value === 'openrouter' && pick.value !== '';
     typed.placeholder = agent ? C.model_agent_default : 'provider/model-id';
@@ -1254,6 +1270,7 @@ async function cloudSetup(enabling, details = null) {
     if (isAgent()) {
       const out = {provider: provider.value, model: typed.value.trim(), budget_calls: Math.round(Number(budgetCalls.value))};
       if (provider.value === 'codex') out.accept_codex_file_access = codexOk.checked;
+      if (needsAccept()) out.accept_disclaimer = details.disclaimer.version;
       return out;
     }
     const out = {provider: provider.value, model: (provider.value === 'openrouter' && pick.value) || typed.value.trim(), budget_usd: Number(budget.value)};
@@ -1301,7 +1318,7 @@ async function cloudSetup(enabling, details = null) {
         : night.estimated ? fill(C.cost_estimated, {spent: money(night.usd)}) : money(night.usd)})) : null,
       calls.length ? el('ul', {}, calls.map(call => el('li', {},
         el('span', {}, `${new Date(call.at * 1000).toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'})} · ${call.purpose} · ${call.model}`),
-        el('span', {class: 'muted'}, ` · ${plural(call.sent_chars, 'chars')} · ${!call.sent ? C.not_sent : call.cost_source === 'subscription' ? plural((call.prompt_tokens || 0) + (call.completion_tokens || 0), 'tokens') : (['list', 'estimate'].includes(call.cost_source) ? '≈ ' : '') + money(call.cost_usd)}${call.ok ? '' : ` · ${call.error || C.failed}`}`),
+        el('span', {class: 'muted'}, ` · ${plural(call.sent_chars, 'chars')} · ${!call.sent ? C.not_sent : call.cost_source === 'subscription' ? (!call.ok ? C.failed : plural((call.prompt_tokens || 0) + (call.completion_tokens || 0), 'tokens')) : (['list', 'estimate'].includes(call.cost_source) ? '≈ ' : '') + money(call.cost_usd)}${call.ok ? '' : call.cost_source === 'subscription' ? ` · ${call.error || ''}` : ` · ${call.error || C.failed}`}`),
         call.preview ? el('span', {class: 'cloud-preview'}, call.preview) : null))) : null));
 }
 
