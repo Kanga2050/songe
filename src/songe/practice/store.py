@@ -527,17 +527,19 @@ async def write_answers(store, reader, deadline):
         if past(deadline):
             return done, True
         rows = await asyncio.gather(*(one(r) for r in todo[start:start + AT_ONCE]), return_exceptions=True)
-        stopped = False
+        stopped, failure = False, None
         for row in rows:
             if isinstance(row, Stopped):
                 stopped = True
             elif isinstance(row, Exception):
-                raise PracticeFailed(f"Agent answers: {type(row).__name__}: {row}") from row
+                failure = row
             else:
                 await asyncio.to_thread(save, store, row)
                 done += 1
         if stopped:
             return done, True
+        if failure is not None:
+            raise PracticeFailed(f"Agent answers: {type(failure).__name__}: {failure}") from failure
     return done, False
 
 

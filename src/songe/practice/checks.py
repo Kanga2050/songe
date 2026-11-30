@@ -197,12 +197,12 @@ async def teacher_reply(reader, row, draft=None, **how):
 
     how = {"max_tokens": ANSWER_TOKENS} | how
     try:
-        return await reply(reader, row, practice_messages(row["messages"], row["teacher_note"], draft=draft), **how)
+        return await reply(reader, row, practice_messages(row["messages"], row["teacher_note"], draft=draft, tools=bool(row.get("tools"))), **how)
     except httpx.HTTPStatusError as exc:
         if not 400 <= exc.response.status_code < 500:
             raise
         # A chat template that takes no second user message in a row.
-        return await reply(reader, row, practice_messages(row["messages"], row["teacher_note"], merged=True, draft=draft), **how)
+        return await reply(reader, row, practice_messages(row["messages"], row["teacher_note"], merged=True, draft=draft, tools=bool(row.get("tools"))), **how)
 
 
 async def reply(reader, row, messages, **how):
@@ -228,14 +228,16 @@ async def two_answers(row, reader):
     again down HOW_ASKED, and the reader remembers what worked for the scenes
     that follow. An answer asked any other way than the first counts as
     reasoned: what its user would see of it is stored to train along."""
-    from ..quick import visible
+    from ..quick import answer_of, visible
+    from ..sleep.judged import shown
 
     first = getattr(reader, "reply_how", 0)
     for how in range(first, len(HOW_ASKED)):
         plain = await reply(reader, row, row["messages"], **({"max_tokens": ANSWER_TOKENS} | HOW_ASKED[how]))
         # The answer with the note is the plain one changed only where the
         # note asks: a format correction must not shorten the content.
-        taught = await teacher_reply(reader, row, draft=visible(plain["content"]) or None, **HOW_ASKED[how])
+        draft = shown(answer_of(plain)) if plain.get("tool_calls") else visible(plain["content"]) or None
+        taught = await teacher_reply(reader, row, draft=draft, **HOW_ASKED[how])
         if not (lost_in_reasoning(plain) or lost_in_reasoning(taught)):
             break
     reader.reply_how = how

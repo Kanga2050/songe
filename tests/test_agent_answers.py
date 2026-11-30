@@ -59,6 +59,9 @@ def test_an_agent_scene_keeps_the_note_teachers_valid_action():
     assert row["teacher_answer"]["tool_calls"][0]["function"]["name"] == "archive_email"
     assert all(tools == TOOLS for _, tools in writer.replied)
     assert writer.asked.count("changes") == 2
+    assert "archive_email" not in writer.replied[0][0][-1]["content"]
+    aside = writer.replied[1][0][-1]["content"]
+    assert "write the action" in aside and "delete_email" in aside
 
 
 def test_an_invalid_or_unchanged_agent_target_does_not_count_as_kept():
