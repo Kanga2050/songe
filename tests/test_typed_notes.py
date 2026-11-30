@@ -105,8 +105,8 @@ class Router:
 def agent_request():
     # Real project instructions, as a coding client carries in its system
     # prompt, rather than padding a toy request with repeated characters.
-    contracts = (Path(__file__).parents[1] / "docs" / "CONTRACTS.md").read_text()
-    development = (Path(__file__).parents[1] / "docs" / "DEVELOPMENT.md").read_text()
+    contracts = (Path(__file__).parents[1] / "docs" / "CONTRACTS.md").read_text(encoding="utf-8")
+    development = (Path(__file__).parents[1] / "docs" / "DEVELOPMENT.md").read_text(encoding="utf-8")
     system = "You are the coding agent for Songe. Working directory: /work/songe\n" + contracts + development
     assert len(system) > 30000
     names = ["read_file", "write_file", "apply_patch", "list_directory", "search_files", "run_command",
