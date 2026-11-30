@@ -170,7 +170,7 @@ def wanted_contrast(store, per_lesson):
     for group in clusters(lesson_signals(store), have):
         signal = group[0]
         start = last.get(signal["id"], 0) + 1
-        remaining = max(0, per_lesson - contrast.get(signal["id"], 0))
+        remaining = max(0, per_lesson - sum(contrast.get(member["id"], 0) for member in group))
         if signal["id"] in kept and remaining:
             out.append((signal, list(range(start, start + remaining))))
     return out

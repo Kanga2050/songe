@@ -44,3 +44,16 @@ def test_old_contrasts_get_one_bounded_refresh_with_new_ids(store, monkeypatch):
     # Failed attempts still spend the allowance; restarting never refunds them.
     practice.retire_legacy_contrast(store)
     assert practice.wanted_contrast(store, 8) == []
+
+
+def test_a_lesson_cluster_shares_its_refresh_allowance(store, monkeypatch):
+    sibling = SIGNAL | {"id": "b" * 64}
+    monkeypatch.setattr(practice, "lesson_signals", lambda s: [SIGNAL, sibling])
+    monkeypatch.setattr(practice, "clusters", lambda *a: [[SIGNAL, sibling]])
+    for signal in (SIGNAL, sibling):
+        practice.save(store, {"id": signal["id"] + "#v1", "signal_id": signal["id"], "drop": None})
+        for number in range(1, 5):
+            practice.save(store, {"id": signal["id"] + f"#c{number}", "signal_id": signal["id"],
+                                  "drop": None, "variant": number, "contrast": True,
+                                  "contrast_revision": practice.CONTRAST_REVISION})
+    assert practice.wanted_contrast(store, 8) == []
