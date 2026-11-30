@@ -388,8 +388,14 @@ def action_tokens(tokenizer, step, answer, config):
             function = call["function"]
             if isinstance(function.get("arguments"), str):
                 function["arguments"] = json.loads(function["arguments"])
-        before = list(render(tokenizer, step["context"], step.get("tools", [])))
-        full = list(render(tokenizer, step["context"] + [action], step.get("tools", []), add_generation_prompt=False))
+        context = copy.deepcopy(step["context"])
+        for message in context:
+            for call in message.get("tool_calls") or []:
+                function = call["function"]
+                if isinstance(function.get("arguments"), str):
+                    function["arguments"] = json.loads(function["arguments"])
+        before = list(render(tokenizer, context, step.get("tools", [])))
+        full = list(render(tokenizer, context + [action], step.get("tools", []), add_generation_prompt=False))
         if full[:len(before)] == before:
             ids = full[len(before):]
         else:

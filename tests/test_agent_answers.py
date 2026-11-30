@@ -149,3 +149,18 @@ def test_a_native_tool_target_can_retire_its_learned_note():
 
     step = {"teacher_answer": action("archive_email")}
     assert judged.follows(None, step, answer_of(action("archive_email", '{"id": "m4"}', "different-id")))
+
+
+def test_cached_actions_render_a_logged_tool_history_without_mutating_it():
+    history = [
+        {"role": "user", "content": "clear the old mail"},
+        {"role": "assistant", **action("archive_email", '{"id":"old"}')},
+        {"role": "tool", "content": "archived", "tool_call_id": "c"},
+        {"role": "user", "content": "and this one"},
+    ]
+    original = copy.deepcopy(history)
+    step = {"context": history, "tools": TOOLS, "teacher_answer": action("archive_email")}
+    tokens = prompts.answer_tokens(ToolTokenizer(), step, Config(forced_tokens=1024))
+    assert tokens is not None
+    assert "m4" in ToolTokenizer().decode(tokens) and "old" not in ToolTokenizer().decode(tokens)
+    assert history == original
