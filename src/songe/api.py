@@ -736,6 +736,7 @@ def api_routes(config, store, scheduler=None, *, release=None):
                 "lesson_off",
                 "edit_lesson",
                 "import_lessons",
+                "dismiss_import",
                 "read",
                 "undo_quick",
                 "cancel",
@@ -856,6 +857,14 @@ def api_routes(config, store, scheduler=None, *, release=None):
                     return JSONResponse({"ok": True, **done, "message": (
                         f"Imported {n} lesson{'s' if n != 1 else ''} from {', '.join(done['models'])}"
                         " · untick any you don't want" if n else "Nothing to import")})
+                elif action == "dismiss_import":
+                    # Not now: the offer stays hidden until another model has a new lesson.
+                    from . import inherit
+                    from .models.registry import resolve
+
+                    model = resolve(store, payload.get("model"))
+                    await asyncio.to_thread(inherit.dismiss, model_scope(store, model))
+                    return JSONResponse({"ok": True, "message": "Hidden until another model learns something new"})
                 elif action == "edit_lesson":
                     # The user's own words for a lesson, for the prompt and practice.
                     from . import lessons

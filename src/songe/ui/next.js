@@ -403,7 +403,7 @@ function deepLessonItem(model, l, pick) {
   return el('li', {class: `lesson-row${l.off ? ' off' : ''}`}, box,
     el('div', {class: 'lesson-main'},
       el('span', {class: 'lesson-text', title: l.text}, l.text),
-      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}`)),
+      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}${l.forgotten ? ` · ${W.lesson_forgotten}` : ''}`)),
     pick ? el('button', {type: 'button', class: 'outline-small lesson-edit-link', onclick: () => startEditing(l)}, W.lesson_edit) : null);
 }
 
@@ -477,7 +477,9 @@ function deepPanelView(id, ml) {
       el('p', {}, fill(W.deep_import_about, {lessons: plural(d.importable.lessons, 'lessons'),
         models: d.importable.models.map(m => m.name).join(', ')})),
       el('button', {type: 'button', class: 'deep-import-button',
-        onclick: e => { e.stopPropagation(); stopCountdown(); control('import_lessons', {model: id}); }}, W.deep_import)) : null,
+        onclick: e => { e.stopPropagation(); stopCountdown(); control('import_lessons', {model: id}); }}, W.deep_import),
+      el('button', {type: 'button', class: 'text-action deep-import-later',
+        onclick: e => { e.stopPropagation(); stopCountdown(); control('dismiss_import', {model: id}); }}, W.deep_import_later)) : null,
     d.lessons.length
       ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, deepLessonGroups(id, d.lessons))
       : el('p', {class: 'empty'}, W.deep_none),

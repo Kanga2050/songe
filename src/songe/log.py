@@ -828,7 +828,13 @@ class Store:
             # Read sessions, their signals, the model's answers and practice
             # scenes quote the conversations: the same forget applies.
             db.execute("DELETE FROM read_sessions")
+            # Imported lessons stay, without what quoted a conversation, and
+            # turned off (inherit.py): the user turns one on again.
+            from .inherit import restore_after_forget, through_forget
+
+            imported = through_forget(db)
             db.execute("DELETE FROM signals")
+            restore_after_forget(db, imported)
             db.execute("DELETE FROM reading_cache")
             db.execute("DELETE FROM practice")
             db.execute("DELETE FROM pruned_sessions")

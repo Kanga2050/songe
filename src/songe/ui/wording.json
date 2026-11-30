@@ -555,6 +555,8 @@
   "deep_import": "Import previous lessons",
   "deep_import_about": "{lessons} from {models}, which you used before. Imported, they are trained like this model's own; untick any you don't want.",
   "deep_from": "From {model}",
+  "deep_import_later": "Not now",
+  "lesson_forgotten": "its conversations were forgotten · not practised",
   "ago": {
     "now": "just now",
     "minutes": "{n} min ago",

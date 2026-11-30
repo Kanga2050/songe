@@ -265,9 +265,15 @@ or by auto-dream:
   held-out choices; never versions. Imported lessons are this model's own
   from then on; the panel lists them under `From <model>` with their
   checkboxes shown (`lesson_off` unticks one).
+  `{"action": "dismiss_import", "model"}` (Not now) hides the offer until it
+  holds a lesson it did not hold then (per learner key `import_dismissed`).
+  `songe forget` keeps imported lessons, stripped of what quoted a
+  conversation (`inherit.KEPT_FIELDS`, marked `forgotten`) and turned off;
+  their scenes go. The panel lists them (`forgotten`), on or off, never
+  counted in `on`: without their conversations they cannot be practised.
 - The cycle section carries `lessons` ([{id, text, count, added_at, edited}]),
   `deep_lessons` ({lessons: [{id, text, label, corrections, conversations,
-  off, edited, scenes, sources, from}], on, unread, importable}: `from` the
+  off, edited, scenes, sources, from, forgotten}], on, unread, importable}: `from` the
   model an imported lesson came from, else null; what a Deep Dream would practise
   and train, off ones included and marked; `unread` conversations not read
   yet; `sources` where a lesson comes from, newest first, at most 6:
@@ -282,7 +288,8 @@ or by auto-dream:
   lessons}) is the same list without the off ones), `quick`
   (the last Quick Dream: {at, added, lessons, version, consolidated}) and
   `waiting` ({total, lessons: [{text, count}]}: lessons not in the prompt and
-  not trained yet, for a Deep Dream). `forget` clears the lessons.
+  not trained yet, for a Deep Dream). `forget` clears the lessons (imported
+  ones stay, turned off: see Import Previous Lessons).
 - The learning page (states):
   - a Deep Dream running: the learning view (banner, stages, Pause, Cancel);
   - the newest Dream is a Deep Dream not seen yet: its report (outcome, what

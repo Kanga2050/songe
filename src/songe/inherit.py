@@ -93,6 +93,7 @@ def _fingerprint(store):
             db.execute(
                 "SELECT key, value FROM state WHERE key LIKE '%lesson_choices' OR key LIKE '%prompt_lessons'"
                 " OR key LIKE '%same_notes' OR key LIKE '%trained_signals' OR key LIKE '%absorbed_signals'"
+                " OR key LIKE '%import_dismissed'"
                 " OR key='primary_model' ORDER BY key"
             ).fetchall(),
         )
@@ -109,7 +110,12 @@ def offer(store):
     if cached and cached[0] == fingerprint:
         return cached[1]
     models = []
-    for source, found in importable(store):
+    dismissed = set(store.get(DISMISSED) or [])
+    found_all = importable(store)
+    # Not now: hidden while every lesson offered was offered then.
+    if dismissed and all(any(s["id"] in dismissed for s in group) for _, found in found_all for group, _ in found):
+        found_all = []
+    for source, found in found_all:
         have = lessons.kept_scenes(source)
         listed = [lessons.entry(source, group, off, have) | {"from": lessons.model_label(key_of(source))}
                   for group, off in found]
@@ -176,3 +182,54 @@ def import_lessons(store):
     store.set(EXTRA_HELD_OUT_SCENES, sorted(extra_scenes))
     store.set(HISTORY, history)
     return {"lessons": total, "models": names}
+
+
+# ---- songe forget: imported lessons stay, turned off ----
+
+# What an imported lesson keeps through `songe forget`: the lesson, never
+# what quoted the conversation (the user's words, the evidence, where it was).
+KEPT_FIELDS = ("id", "session", "type", "source", "lesson", "short", "generality", "from",
+               "turn_kind", "preference", "about", "revision", FROM, "imported_at")
+
+
+def through_forget(db):
+    """Before forget deletes signals: the imported ones, stripped to
+    KEPT_FIELDS, as rows to put back (restore_after_forget)."""
+    rows = db.execute(
+        "SELECT id, model_id, session, revision, payload FROM signals"
+        f" WHERE json_extract(payload,'$.{FROM}') IS NOT NULL"
+    ).fetchall()
+    out = []
+    for sid, model_id, session, revision, payload in rows:
+        kept = {k: v for k, v in json.loads(payload).items() if k in KEPT_FIELDS} | {"forgotten": True}
+        out.append((sid, model_id, session, revision, json.dumps(kept, ensure_ascii=False)))
+    return out
+
+
+def restore_after_forget(db, rows):
+    """Put the imported lessons back, each turned off for its model (the
+    user turns one on again in the Deep Dream panel). Their practice went
+    with the conversations it was built from."""
+    by_model = {}
+    for row in rows:
+        db.execute("INSERT OR REPLACE INTO signals(id,model_id,session,revision,payload) VALUES (?,?,?,?,?)", row)
+        by_model.setdefault(row[1], set()).add(row[0])
+    for model_id, ids in by_model.items():
+        key = f"model:{model_id}:{lessons.KEY}" if model_id else lessons.KEY
+        found = db.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+        saved = json.loads(found[0]) if found else {}
+        saved["off"] = sorted(set(saved.get("off") or []) | ids)
+        db.execute("INSERT OR REPLACE INTO state VALUES (?,?)", (key, json.dumps(saved)))
+    return len(rows)
+
+
+# ---- Not now: the offer hidden until another model has a new lesson ----
+
+DISMISSED = "import_dismissed"  # per learner: signal ids offered when the user said Not now
+
+
+def dismiss(store):
+    """Hide the offer until it holds a lesson that was not in it now."""
+    ids = {s["id"] for _, found in importable(store) for group, _ in found for s in group}
+    store.set(DISMISSED, sorted(set(store.get(DISMISSED) or []) | ids))
+    return len(ids)

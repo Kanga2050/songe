@@ -179,8 +179,53 @@ async def test_the_panel_offers_and_the_control_imports(config, store):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
         panel = inherit.offer(new)
         assert panel["lessons"] == 2
+        later = (await client.post("/api/control", json={"action": "dismiss_import", "model": NEW})).json()
+        assert later["ok"] and inherit.offer(new) is None
+        new.set(inherit.DISMISSED, [])
         done = (await client.post("/api/control", json={"action": "import_lessons", "model": NEW})).json()
         assert done["ok"] and done["lessons"] == 2 and "granite-4.2-3b" in done["message"]
         again = (await client.post("/api/control", json={"action": "import_lessons", "model": NEW})).json()
         assert again["lessons"] == 0 and again["message"] == "Nothing to import"
     assert {lesson["from"] for lesson in lessons.deep_lessons(new)["lessons"]} == {"granite-4.2-3b"}
+
+
+def test_forget_keeps_imported_lessons_off_and_without_quotes(config, store):
+    old, new = models(store)
+    learned(old)
+    scene(old, "c1")
+    inherit.import_lessons(new)
+    add_signal(new, "own", TABS, exchanges={"9": 9}, session="s9")
+    store.forget()
+    # The other models' own lessons go; the imported ones stay, turned off.
+    assert reading.signals(old) == []
+    kept = {s["id"]: s for s in reading.signals(new)}
+    assert set(kept) == {"c1", "c2", "r1"}
+    assert all(s["forgotten"] and s[inherit.FROM] == OLD for s in kept.values())
+    assert all(k in inherit.KEPT_FIELDS + ("forgotten",) for s in kept.values() for k in s)
+    assert all("text" not in s and "exchanges" not in s for s in kept.values())
+    assert lessons.off_ids(new) >= {"c1", "c2", "r1"}
+    assert practice.practice(new) == []
+    panel = lessons.deep_lessons(new)
+    assert {lesson["text"] for lesson in panel["lessons"]} == {COMMITS, READMES}
+    assert panel["on"] == 0 and all(lesson["off"] and lesson["forgotten"] for lesson in panel["lessons"])
+    # Turned on again it stays listed, but is not practised: nothing to build it from.
+    lessons.set_off(new, "c1", False)
+    listed = next(lesson for lesson in lessons.deep_lessons(new)["lessons"] if lesson["text"] == COMMITS)
+    assert listed["off"] is False and listed["forgotten"] is True
+    assert lessons.deep_lessons(new)["on"] == 0 and practice.lesson_signals(new) == []
+
+
+def test_not_now_hides_the_offer_until_a_new_lesson(config, store):
+    old, new = models(store)
+    learned(old)
+    assert inherit.offer(new)["lessons"] == 2
+    inherit.dismiss(new)
+    assert inherit.offer(new) is None and lessons.deep_lessons(new)["importable"] is None
+    # Another correction on a lesson offered then: still hidden.
+    add_signal(old, "c3", COMMITS, exchanges={"4": 4}, session="s4")
+    assert inherit.offer(new) is None
+    # A lesson that was not offered then: the offer is back, with everything.
+    add_signal(old, "t1", TABS, exchanges={"5": 5}, session="s5")
+    assert inherit.offer(new)["lessons"] == 3
+    # Hidden on one model only.
+    assert inherit.offer(store.scoped("org/third"))["lessons"] == 3

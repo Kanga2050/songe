@@ -95,8 +95,11 @@ def lesson_groups(store, have=None, *, trained=False):
     groups = grouped(store, [s for s in practice.lesson_pool(store) if s["id"] not in trained], have)
     listed = {s["id"] for group, _ in groups for s in group}
     off = off_ids(store)
-    rest = [s for s in reading.signals(store) if s["id"] in off and s["id"] not in listed and s.get("lesson")]
-    return groups + [(group, True) for group, _ in grouped(store, rest, have)]
+    # Imported lessons kept through `songe forget` (inherit.py) are listed
+    # too, on or off: practice cannot be built without their conversations.
+    rest = [s for s in reading.signals(store)
+            if (s["id"] in off or s.get("forgotten")) and s["id"] not in listed and s.get("lesson")]
+    return groups + grouped(store, rest, have)
 
 
 SOURCES = 6  # corrections shown per lesson, newest first
@@ -182,11 +185,12 @@ def deep_lessons(store):
     "importable": inherit.offer}."""
     have = kept_scenes(store)
     lessons = [entry(store, group, off, have) for group, off in lesson_groups(store, have)]
-    lessons.sort(key=lambda lesson: (lesson["off"], -lesson["corrections"]))
+    lessons.sort(key=lambda lesson: (lesson["off"] or lesson["forgotten"], -lesson["corrections"]))
     unread = len(reading.pending(store))
     from . import inherit
 
-    return {"lessons": lessons, "on": sum(1 for lesson in lessons if not lesson["off"]), "unread": unread,
+    return {"lessons": lessons, "on": sum(1 for lesson in lessons if not lesson["off"] and not lesson["forgotten"]),
+            "unread": unread,
             "importable": inherit.offer(store)}
 
 
@@ -215,6 +219,9 @@ def entry(store, group, off, have):
         "scenes": sum(have.get(s["id"], 0) for s in group),
         "sources": sources(store, group),
         "from": inherited and model_label(inherited),
+        # Kept through `songe forget`: its conversations are gone, so it
+        # cannot be practised (only a preference can still go in the prompt).
+        "forgotten": all(s.get("forgotten") for s in group),
     }
 
 
