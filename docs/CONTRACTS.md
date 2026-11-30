@@ -121,7 +121,10 @@ or by auto-dream:
   end of the system message, labelled with kind and scope. Presentation notes
   explicitly preserve requested information. The recorded request stays the
   agent's own. Removed lessons (`remove_lesson`) never return. The
-  block ends with a line of its own (`quick.EXCEPTIONS`): the request at hand
+  removed signal IDs survive later synthesis changes; legacy removals also
+  match the original signal wording. Forget clears typed interpretations,
+  including their evidence quotes, for every learner.
+  The block ends with a line of its own (`quick.EXCEPTIONS`): the request at hand
   wins over a lesson when it asks for an exception, this time only, and every
   other request follows the lessons.
 - Adoption checks keep structured note snapshots too. Before each checked

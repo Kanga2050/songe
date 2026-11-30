@@ -167,14 +167,17 @@ def publish(store, config, now=None):
 
     now = time.time() if now is None else now
     current, typed = quick.state(store), store.get(KEY) or {}
-    excluded = off_ids(store) | set(store.get("absorbed_signals") or [])
+    excluded = off_ids(store) | set(store.get("absorbed_signals") or []) | set(current.get("removed_signals") or [])
     edits = choices(store)["edits"]
     groups = []
     for s in sorted(reading.signals(store), key=lambda s: s.get("revision") or 0, reverse=True):
         note = typed.get(s["id"]) or {}
         if s["id"] in excluded or s.get("source") != "user" or note.get("kind") not in KINDS:
             continue
-        if any(quick.similar(note["text"], t) for t in current["removed"]):
+        # Older removals have only text. Match their original signal as well
+        # as its synthesis; future removals keep signal IDs across rewordings.
+        if any(quick.similar(value, t) for t in current["removed"]
+               for value in (note["text"], s.get("text", ""), s.get("lesson", ""))):
             continue
         home = next((g for g in groups if g["kind"] == note["kind"] and normal(g["scope"]) == normal(note["scope"])
                      and quick.similar(g["text"], note["text"])), None)

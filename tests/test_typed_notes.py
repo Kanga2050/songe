@@ -70,6 +70,23 @@ def test_different_boundaries_never_fold_into_one_global_note(config, store):
     assert all(lesson["kind"] == "style" for lesson in quick.active(store))
 
 
+@pytest.mark.parametrize("operation", ["legacy", "remove", "undo"])
+def test_removed_notes_stay_removed_after_synthesis_changes(config, store, operation):
+    note = interpretation(text="Summaries of electronic correspondence occupy exactly three rows.")
+    signal(store, "a", "three lines per mail", note)
+    result = quick.quick_dream(store, config)
+    if operation == "legacy":
+        store.set(quick.KEY, quick.state(store) | {"lessons": [], "removed": ["three lines per mail"]})
+    elif operation == "remove":
+        quick.remove(store, quick.active(store)[0]["id"])
+    else:
+        entry = quick.record(store, result, 1)
+        quick.undo(store, entry["id"])
+    store.set(notes.KEY, {"a": note | {"text": "Give every message a trio of summary lines."}})
+    quick.quick_dream(store, config)
+    assert quick.active(store) == []
+
+
 class Router:
     def __init__(self, answers):
         self.answers = iter(answers)

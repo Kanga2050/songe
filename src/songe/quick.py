@@ -730,6 +730,7 @@ def remove(store, lesson_id):
         | {
             "lessons": [lesson for lesson in current["lessons"] if lesson["id"] != lesson_id],
             "removed": current["removed"] + [gone[0]["text"]],
+            "removed_signals": sorted(set(current.get("removed_signals") or []) | set(gone[0]["signals"])),
             "version": current["version"] + 1,
             "updated_at": time.time(),
         },
@@ -785,6 +786,9 @@ def undo(store, entry_id):
         store.set(KEY, current | {
             "lessons": [lesson for lesson in current["lessons"] if lesson not in gone],
             "removed": current["removed"] + [lesson["text"] for lesson in gone],
+            "removed_signals": sorted(set(current.get("removed_signals") or []) | {
+                sid for lesson in gone for sid in lesson["signals"]
+            }),
             "version": current["version"] + 1,
             "updated_at": time.time(),
         })
