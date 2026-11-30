@@ -118,22 +118,26 @@ def agent_request():
             {"role": "user", "content": "Fix the mail summary bug: preserve the details when rendering three lines."}], tools
 
 
+def agent_lesson():
+    return interpretation(kind="procedure", text="Read the relevant source files before making edits.", scope="Python source edits")
+
+
 @pytest.mark.asyncio
 async def test_real_agent_sized_context_keeps_notes_and_uses_a_bounded_digest():
     messages, tools = agent_request()
-    lesson = interpretation()
+    lesson = agent_lesson()
     router = Router([{"applies": [1]}])
     assert await notes.select([lesson], messages, router, tools) == [lesson]
     prompt = router.prompts[0]
     assert len(prompt) < 23000
     assert "You are the coding agent" in prompt and "Fix the mail summary bug" in prompt
-    assert "truncated" in prompt and "email summaries" in prompt
+    assert "truncated" in prompt and "Python source edits" in prompt
     assert all(tool["function"]["name"] in prompt for tool in tools)
 
 
 @pytest.mark.asyncio
 async def test_ten_tool_steps_reuse_one_user_turn_decision(store):
-    lesson = interpretation()
+    lesson = agent_lesson()
     store.set(quick.KEY, {"lessons": [lesson]})
     pins = LessonPins()
     router = Router([{"applies": [1]}, {"applies": []}])
