@@ -149,10 +149,18 @@ def counts(store):
             "SELECT kept, \"drop\", COUNT(*) FROM practice WHERE model_id=? GROUP BY kept, \"drop\"",
             (store.model_id,),
         ).fetchall()
+        # Kept scenes with a cloud model's reference in the teacher's note (practice/sfd).
+        sfd = dict(db.execute(
+            "SELECT json_extract(payload,'$.sfd.version'), COUNT(*) FROM practice"
+            " WHERE model_id=? AND kept=1 AND json_extract(payload,'$.sfd.version') IS NOT NULL"
+            " GROUP BY json_extract(payload,'$.sfd.version')",
+            (store.model_id,),
+        ).fetchall())
     written = sum(n for _, _, n in rows)
     kept = sum(n for k, _, n in rows if k)
     dropped_by = {d: n for k, d, n in rows if not k and d}
-    return {"written": written, "kept": kept, "dropped": written - kept, "dropped_by": dropped_by}
+    return {"written": written, "kept": kept, "dropped": written - kept, "dropped_by": dropped_by,
+            "sfd": sum(sfd.values()), "sfd_by": sfd}
 
 
 def save(store, row):
@@ -357,9 +365,14 @@ async def write(store, reader, per_signal, *, limit=None):
     from .. import lessons
     from ..reading.extract import workdir_of
     from ..reading.store import signals
+    from . import sfd
 
     # Scenes of a lesson the user reworded during a Deep Dream go now.
     await asyncio.to_thread(lessons.flush_rewrites, store)
+    # Cloud learning on: kept agent scenes get a reference answer in the
+    # teacher's note (practice/sfd); off for the rest once the cloud is not
+    # available (budget spent, key refused).
+    cloud_state = {"on": await asyncio.to_thread(sfd.enabled, store)}
     todo = await asyncio.to_thread(wanted, store, per_signal)
     lessons = [(s["session"], s["lesson"]) for s in await asyncio.to_thread(signals, store) if s.get("lesson")]
     done = 0
@@ -417,6 +430,9 @@ async def write(store, reader, per_signal, *, limit=None):
                     last = error
                 else:
                     failed = 0
+                    if (cloud_state["on"] and row.get("drop") is None and row.get("tools")
+                            and (row.get("scene") or {}).get("right_steps")):
+                        await sfd.attach(store, reader, row, signal["lesson"], cloud_state)
                     await asyncio.to_thread(save, store, row)
                     done += 1
             if stopped:

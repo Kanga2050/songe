@@ -12,6 +12,7 @@ import pytest
 from songe import cloud
 from songe.cloud import client, keys, ledger
 from songe.cloud.redact import MARK, redact, redact_value
+from songe.wording import CLOUD_DISCLAIMER_VERSION
 
 KEY = "sk-or-v1-" + "0123456789abcdef0123456789abcdef"
 
@@ -386,7 +387,7 @@ def test_a_new_disclaimer_must_be_accepted_again(store, provider, monkeypatch):
     from songe import wording
 
     turn_on(store)
-    monkeypatch.setattr(wording, "CLOUD_DISCLAIMER_VERSION", 2)
+    monkeypatch.setattr(wording, "CLOUD_DISCLAIMER_VERSION", wording.CLOUD_DISCLAIMER_VERSION + 1)
     state = cloud.available(store)
     assert not state and "accept it again" in state.reason
 
@@ -555,7 +556,8 @@ async def test_api_turns_on_only_after_disclaimer_and_probe(api, store, provider
         )
         assert refused.status_code == 400 and "Accept" in refused.json()["error"]
         details = (await api.get("/api/cloud")).json()
-        assert details["disclaimer"]["version"] == 1
+        assert details["disclaimer"]["version"] == CLOUD_DISCLAIMER_VERSION
+        assert any("practice scenes" in line for line in details["disclaimer"]["lines"])
         assert any("home folder" in line for line in details["disclaimer"]["lines"])
         assert details["models"][0]["id"] == details["recommended"]
         on = await api.patch("/api/settings", json={"cloud": {
@@ -578,7 +580,8 @@ async def test_api_probe_failure_is_a_plain_400(api, store, monkeypatch):
     monkeypatch.setattr(client, "TRANSPORT", httpx.MockTransport(Provider(reply="maybe")))
     async with api:
         response = await api.patch("/api/settings", json={"cloud": {
-            "accept_disclaimer": 1, "enabled": True, "model": "anthropic/claude-sonnet-5.5", "api_key": KEY,
+            "accept_disclaimer": CLOUD_DISCLAIMER_VERSION, "enabled": True, "model": "anthropic/claude-sonnet-5.5",
+            "api_key": KEY,
         }})
     assert response.status_code == 400
     assert response.json()["error"] == "Not turned on · replies couldn't be read as a verdict"

@@ -84,8 +84,10 @@ first: keys, tokens and private keys are removed, the values of secret
 (`cloud/redact.py`). Every call is logged with its purpose, size, preview
 and cost (when the provider's prices are known); a call that would pass
 the nightly budget (default $1) is not sent. With a custom provider that
-publishes no prices, the budget is best effort. In the current code no Dream step sends work to it yet: reading,
-practice and the check run on your own model.
+publishes no prices, the budget is best effort. With it on, a Deep Dream sends each kept practice
+scene (a made-up situation built from your agent's system prompt, its tools and the lesson) to get a
+reference answer; your own model rewrites it in its own words, and the teacher sees that rewrite
+next to the lesson (`practice/sfd.py`). Reading and training stay on your own model.
 
 ## How is the learned version served on each model server?
 

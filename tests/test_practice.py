@@ -155,7 +155,7 @@ def test_scenes_are_written_up_to_the_target_and_go_with_their_signal(store):
     assert [r["variant"] for r in rows] == [1, 2]
     assert len(practice.wanted(store, 3)) == 1  # one more variant wanted
     counts = practice.counts(store)
-    assert counts == {"written": 2, "kept": 2, "dropped": 0, "dropped_by": {}}
+    assert counts == {"written": 2, "kept": 2, "dropped": 0, "dropped_by": {}, "sfd": 0, "sfd_by": {}}
     # The session is read again and its signal is gone: so are its scenes.
     session = rows[0]["signal"]["session"]
     with store.connect() as db:
