@@ -55,14 +55,17 @@ TOKENS = [
 # email field or a server address still reads.
 EMAIL = re.compile(r"(?<![\w.%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}\b")
 # Only shapes that read as phone numbers: a +country code, a bracketed area
-# code, or 555-123-4567 / 555.123.4567. Space-separated numbers alone are
-# board rows, sizes and counts (a 2048 row "2048 1024 512 256") far more often.
+# code, 555-123-4567 / 555.123.4567, or a national number written with its
+# trunk 0 (0116 555 0192, 020 7946 0018, 07700 900123, 01 23 45 67 89: 10 or
+# 11 digits, checked in _phone). Other space-separated numbers are board rows,
+# sizes and counts (a 2048 row "2048 1024 512 256") far more often.
 PHONE = re.compile(
     r"(?<![\w.\-])(?:"
     r"\+\d{1,3}[\s.\-]?(?:\(\d{1,4}\)|\d{1,4})(?:[\s.\-]\d{2,4}){1,3}"
     r"|\(\d{2,4}\)[\s.\-]?\d{2,4}(?:[\s.\-]\d{2,4}){0,2}"
     r"|\d{3}[.\-]\d{3}[.\-]\d{4}"
-    r")(?![\w.\-])"
+    r"|0[1-9]\d{0,3}(?:[ .\-]\d{2,6}){1,4}"
+    r")(?![\w\-]|\.\w)"  # a full stop may end the sentence
 )
 IPV4 = re.compile(r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.])")
 # Loopback and "any" addresses say nothing about anyone and fill code samples.
@@ -74,6 +77,8 @@ def _phone(match: re.Match) -> str:
     digits = re.sub(r"\D", "", match.group(0))
     text = match.group(0)
     if not 7 <= len(digits) <= 15 or re.fullmatch(r"\d{4}[\-./]\d{1,2}[\-./]\d{1,2}", text.strip()):
+        return text
+    if text.startswith("0") and not 10 <= len(digits) <= 11:  # a national number has 10 or 11
         return text
     return "[PHONE]"
 

@@ -164,6 +164,10 @@ def test_ordinary_code_is_left_alone(text):
     ('git config user.email "frank@example.com"', "frank@example.com", "[EMAIL]"),
     ("call +1 415-555-0132 tomorrow", "415-555-0132", "[PHONE]"),
     ("office: (020) 7946 0958", "7946 0958", "[PHONE]"),
+    ("please call 0116 555 0192 at least 24 hours in advance", "0116 555 0192", "[PHONE]"),
+    ("Action Fraud: 0300 123 2040.", "123 2040", "[PHONE]"),
+    ("mobile 07700 900123", "900123", "[PHONE]"),
+    ("Paris: 01 23 45 67 89", "45 67 89", "[PHONE]"),
     ("ssh deploy@10.0.12.7 -p 22", "10.0.12.7", "[IP]"),
     ("server at 203.0.113.42:8080", "203.0.113.42", "[IP]"),
 ])
@@ -180,6 +184,9 @@ def test_contact_details_and_addresses_are_redacted(text, gone, mark):
     "commit 1a2b3c4 fixed 3 tests in 12.5 s",
     "board:\n2048 1024 512 256\n4 8 16 32",
     "sizes 1024 2048 4096 8192 tokens",
+    "invoice 0019284731, order 204-5512731-0091",
+    "dates 05.11.2026 and 01-12-2026, bits 0110 1001 1100 0011",
+    "port 0 8080 and 0 1 2 3 4 5",
 ])
 def test_ordinary_numbers_and_decorators_stay(text):
     assert redact(text) == text
