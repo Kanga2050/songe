@@ -489,4 +489,9 @@ def training_fingerprint(config):
     context limits change while it runs and must not discard it."""
     from .steps import digest
 
-    return digest({k: getattr(config, k) for k in TRAINING_KEYS})
+    settings = {k: getattr(config, k) for k in TRAINING_KEYS}
+    # The neutral default leaves the previous objective unchanged. Keep its
+    # signature so adding this option does not discard an interrupted night.
+    if config.retention_weight == 1.0:
+        settings.pop("retention_weight", None)
+    return digest(settings)
