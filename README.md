@@ -23,9 +23,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/sous-labs/songe.svg" alt="License: Apache-2.0"></a>
 </p>
 
-> **New · November 30, 2026 · Frontier Distillation.** With "Learn with a cloud
-> model" on, Songe can use a
-> frontier model you choose (any OpenAI-compatible API, or your Claude Code or
+> **New · November 30, 2026 · Frontier distillation.** With Frontier
+> distillation on, Songe can use a frontier model you choose (any OpenAI-compatible API, or your Claude Code or
 > Codex login) to help your local model learn overnight: it writes reference
 > answers for practice and judges whether a new version does what you asked.
 > Off by default; secrets are redacted and spending stops at a nightly budget.
