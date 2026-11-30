@@ -791,7 +791,7 @@ ANSWERS = {
     "note_kind": {"kind": "none", "durability": "none", "text": "", "scope": "", "evidence": "", "identity": ""},
     "note_same": {"same": 0},
     "note_target": {"about": "assistant"},
-    "note_entry": {"scope": "editing project files"},
+    "note_entry": {"condition": "", "scope": "Requests to edit project files"},
     "dream": None,  # filled below
     "matters": {"why": "it is about this file", "answer": "A"},
 }
@@ -967,7 +967,7 @@ async def test_quick_dream_reads_then_puts_the_lessons_in_the_prompt(config, sto
     monkeypatch.setitem(ANSWERS, "note_kind", {
         "kind": "procedure", "durability": "explicit", "text": "Preserve existing entry points during renames.",
         "scope": "renaming code in this project", "evidence": "Always keep the old entry point working.", "identity": ""})
-    monkeypatch.setitem(ANSWERS, "note_entry", {"scope": "renaming code in this project"})
+    monkeypatch.setitem(ANSWERS, "note_entry", {"condition": "", "scope": "Requests to rename code in this project"})
     scheduler, asked = scheduler_for(config, store, monkeypatch, loaded=["learner"])
     # Pressed Quick Dream: reads the newest conversation, then the lessons.
     assert await scheduler.quick_now("learner") == 1
@@ -975,7 +975,7 @@ async def test_quick_dream_reads_then_puts_the_lessons_in_the_prompt(config, sto
     lessons = quick.active(learner)
     # The recorded rule is synthesized and keeps its applicability boundary.
     assert [lesson["text"] for lesson in lessons] == ["Preserve existing entry points during renames."]
-    assert lessons[0]["scope"] == "renaming code in the project at /work/proj"
+    assert lessons[0]["scope"] == "Requests to rename code in the project at /work/proj"
     assert lessons[0]["project"] == "/work/proj"
     assert lessons[0]["kind"] == "procedure"
     assert lessons[0]["signals"] and ("learner", "consolidate") not in asked

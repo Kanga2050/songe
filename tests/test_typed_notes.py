@@ -276,24 +276,65 @@ async def test_current_program_requirements_never_publish_as_assistant_rules(con
 
 
 @pytest.mark.asyncio
-async def test_workflow_scope_applies_before_tools_reveal_the_item_condition(config, store, monkeypatch):
+@pytest.mark.parametrize("repeat_condition", [False, True])
+async def test_workflow_scope_applies_before_tools_reveal_the_item_condition(config, store, monkeypatch, repeat_condition):
     said = "refund confirmations go in @billing"
     source = {"id": "filing", "session": "mail", "item": 0, "source": "user", "text": said, "lesson": said, "revision": 1}
     monkeypatch.setattr(notes.timeline, "sessions", lambda db: {"mail": [1]})
     monkeypatch.setattr(notes.reading, "signals", lambda store: [source])
     monkeypatch.setattr(notes.reading, "load_session", lambda *args: ([], [{"kind": "user", "content": said}]))
     text = "File refund confirmation messages in @billing."
-    router = Router([interpretation(kind="procedure", text=text, scope="filing mail involving refund confirmations",
-                                    evidence="refund confirmations go in @billing"),
-                     {"about": "assistant"}, {"scope": "Mailbox filing and moving tasks."}])
+    answers = [interpretation(kind="procedure", text=text, scope="filing mail involving refund confirmations",
+                              evidence="refund confirmations go in @billing"), {"about": "assistant"}]
+    if repeat_condition:
+        answers.append({"condition": "refund confirmation messages", "scope": "Requests to file refund confirmation messages"})
+    answers.append({"condition": "refund confirmation messages", "scope": "Requests to file or move mail"})
+    router = Router(answers)
     router.think = set()
     assert await notes.prepare(store, router)
     quick.quick_dream(store, config)
     lesson = quick.active(store)[0]
-    assert lesson["scope"] == "Mailbox filing and moving tasks."
+    assert lesson["scope"] == "Requests to file or move mail"
     assert lesson["text"] == text  # The condition survives; it is checked when acting.
     messages = [{"role": "user", "content": "file the mail"}]
     assert await notes.select([lesson], messages, Router([{"applies": [1]}])) == [lesson]
+
+
+@pytest.mark.asyncio
+async def test_explicit_universal_procedure_keeps_its_call_free_scope(config, store, monkeypatch):
+    said = "from now on if you arent sure, say so in every response"
+    source = {"id": "uncertain", "session": "chat", "item": 0, "source": "user", "text": said, "lesson": said, "revision": 1}
+    monkeypatch.setattr(notes.timeline, "sessions", lambda db: {"chat": [1]})
+    monkeypatch.setattr(notes.reading, "signals", lambda store: [source])
+    monkeypatch.setattr(notes.reading, "load_session", lambda *args: ([], [{"kind": "user", "content": said}]))
+    router = Router([interpretation(kind="procedure", text="Acknowledge uncertainty explicitly when unsure.",
+                                    scope="all requests", evidence="say so in every response"),
+                     {"about": "assistant"}])
+    router.think = set()
+    assert await notes.prepare(store, router)  # No scope-rewriting question.
+    quick.quick_dream(store, config)
+    lessons = quick.active(store)
+    assert lessons[0]["scope"] == "all requests"
+    assert await notes.select(lessons, [{"role": "user", "content": "Explain indexes."}], Router([])) == lessons
+
+
+@pytest.mark.parametrize("for_client", [False, True])
+async def test_entry_keeps_declared_client_boundaries_without_copying_example_context(store, monkeypatch, for_client):
+    said = ("for this client, " if for_client else "") + "if its missing from my notes just say so"
+    source = {"id": "missing", "session": "notes", "item": 2, "source": "user", "text": said, "lesson": said, "revision": 1}
+    items = [{"kind": "user", "content": "From the Cedar project notes, what did the installer say?"},
+             {"kind": "action", "text": "The Cedar installer said..."}, {"kind": "user", "content": said}]
+    monkeypatch.setattr(notes.timeline, "sessions", lambda db: {"notes": [1]})
+    monkeypatch.setattr(notes.reading, "signals", lambda store: [source])
+    monkeypatch.setattr(notes.reading, "load_session", lambda *args: ([], items))
+    scope = "Requests to answer Cedar questions using supplied notes" if for_client else "Requests to answer questions using supplied notes"
+    router = Router([interpretation(kind="procedure", text="State when the supplied notes do not contain the answer.",
+                                    scope="Cedar supplied-note question answering", evidence="if its missing from my notes just say so"),
+                     {"about": "assistant"}, {"condition": "supplied notes do not contain the answer", "scope": scope}])
+    router.think = set()
+    assert await notes.prepare(store, router)
+    assert ("Cedar" in router.prompts[-1]) is for_client
+    assert ("Cedar" in store.get(notes.KEY)["missing"]["scope"]) is for_client
 
 
 def test_equivalent_recurring_scopes_keep_newest_operational_wording(config, store):
