@@ -275,6 +275,27 @@ async def test_current_program_requirements_never_publish_as_assistant_rules(con
     assert quick.active(store) == []
 
 
+@pytest.mark.asyncio
+async def test_workflow_scope_applies_before_tools_reveal_the_item_condition(config, store, monkeypatch):
+    said = "refund confirmations go in @billing"
+    source = {"id": "filing", "session": "mail", "item": 0, "source": "user", "text": said, "lesson": said, "revision": 1}
+    monkeypatch.setattr(notes.timeline, "sessions", lambda db: {"mail": [1]})
+    monkeypatch.setattr(notes.reading, "signals", lambda store: [source])
+    monkeypatch.setattr(notes.reading, "load_session", lambda *args: ([], [{"kind": "user", "content": said}]))
+    text = "File refund confirmation messages in @billing."
+    router = Router([interpretation(kind="procedure", text=text, scope="filing mail involving refund confirmations",
+                                    evidence="refund confirmations go in @billing"),
+                     {"about": "assistant"}, {"scope": "Mailbox filing and moving tasks."}])
+    router.think = set()
+    assert await notes.prepare(store, router)
+    quick.quick_dream(store, config)
+    lesson = quick.active(store)[0]
+    assert lesson["scope"] == "Mailbox filing and moving tasks."
+    assert lesson["text"] == text  # The condition survives; it is checked when acting.
+    messages = [{"role": "user", "content": "file the mail"}]
+    assert await notes.select([lesson], messages, Router([{"applies": [1]}])) == [lesson]
+
+
 def test_equivalent_recurring_scopes_keep_newest_operational_wording(config, store):
     first = interpretation(kind="procedure", durability="recurring", scope="questions answered from supplied notes",
                            text="State explicitly when the supplied notes do not contain the answer.", _same="a")

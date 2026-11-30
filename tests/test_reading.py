@@ -791,6 +791,7 @@ ANSWERS = {
     "note_kind": {"kind": "none", "durability": "none", "text": "", "scope": "", "evidence": "", "identity": ""},
     "note_same": {"same": 0},
     "note_target": {"about": "assistant"},
+    "note_entry": {"scope": "editing project files"},
     "dream": None,  # filled below
     "matters": {"why": "it is about this file", "answer": "A"},
 }
@@ -966,6 +967,7 @@ async def test_quick_dream_reads_then_puts_the_lessons_in_the_prompt(config, sto
     monkeypatch.setitem(ANSWERS, "note_kind", {
         "kind": "procedure", "durability": "explicit", "text": "Preserve existing entry points during renames.",
         "scope": "renaming code in this project", "evidence": "Always keep the old entry point working.", "identity": ""})
+    monkeypatch.setitem(ANSWERS, "note_entry", {"scope": "renaming code in this project"})
     scheduler, asked = scheduler_for(config, store, monkeypatch, loaded=["learner"])
     # Pressed Quick Dream: reads the newest conversation, then the lessons.
     assert await scheduler.quick_now("learner") == 1
