@@ -144,11 +144,135 @@ def test_a_practice_scenes_note_is_an_aside_the_teacher_does_not_answer(config):
     aside = teacher["messages"][-1]
     assert aside["role"] == "user" and note in aside["content"]
     assert aside["content"].startswith("(Not part of the conversation.")
-    assert aside["content"].endswith("do not mention it.)")
+    assert "do not mention it." in aside["content"] and aside["content"].endswith("length.)")
     assert "observations" not in aside["content"]
     # A real step's hindsight is evidence and keeps its marked block.
     real = json.loads(bytes(paired_prompts(Tokenizer(), scene | {"practice": False}, config)[1]))
     assert real["messages"][-1]["content"].startswith("Hindsight — quoted observations")
+
+
+def test_a_scene_with_the_teachers_answer_is_trained_along_it(config):
+    """Trained on its own rollouts the student writes its own start; a
+    teacher scoring those tokens then mostly agrees, and the place where the
+    two part is one token among many. Along the teacher's answer that place
+    is in the loss."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from songe.sleep.prompts import answer_tokens, lesson_tokens
+
+    tokenizer, config = Tokenizer(), replace(config, forced_tokens=8)
+    scene = make("practice:s#v1", hindsight=[{"role": "user", "content": "Lesson: say Yes, chef."}])
+    backend = SimpleNamespace(
+        tokenizer=tokenizer, config=config, sample=lambda prompt, seed=None: ([7, 8, 9], "own", None)
+    )
+    # No teacher's answer (a real step, an agent's scene, one from before): the rollout.
+    assert lesson_tokens(backend, scene, [1, 2]) == ([7, 8, 9], False)
+    assert lesson_tokens(backend, scene | {"teacher_answer": None}, [1, 2]) == ([7, 8, 9], False)
+    # A complete answer: its text, then what the template writes after an
+    # assistant message (here the quote that closes the content).
+    complete = scene | {"teacher_answer": {"content": "Yes.", "finished": True}}
+    assert lesson_tokens(backend, complete, [1, 2]) == (list(b'Yes."'), True)
+    # Cut by the server's limit, or longer than is trained on: no end of turn.
+    cut = scene | {"teacher_answer": {"content": "Yes.", "finished": False}}
+    assert answer_tokens(tokenizer, cut, config) == list(b"Yes.")
+    long = scene | {"teacher_answer": {"content": "Yes, chef. Wind.", "finished": True}}
+    assert answer_tokens(tokenizer, long, config) == list(b"Yes, che")
+
+
+def test_the_teachers_answer_opens_the_turn_as_the_model_does(config):
+    """Inkling-2's template leaves the model's turn to the model: it samples
+    <|message_model|> then <|content_thinking|> or <|content_text|>. The
+    teacher's answer is trained after that opening, not straight after the
+    user's message, where the model never writes text."""
+    from dataclasses import replace
+
+    from songe.sleep.prompts import answer_tokens
+
+    class Opening:
+        def apply_chat_template(self, messages, tools=None, tokenize=True, return_dict=False,
+                                add_generation_prompt=True, **template):
+            text = "".join(
+                f"<model><text>{m['content']}</>" if m["role"] == "assistant" else f"<{m['role']}>{m['content']}</>"
+                for m in messages
+            )
+            return list(text.encode())
+
+        def encode(self, text, add_special_tokens=False):
+            return list(text.encode())
+
+    scene = make("practice:s#v1") | {"teacher_answer": {"content": "Yes.", "finished": True}}
+    tokens = answer_tokens(Opening(), scene, replace(config, response_tokens=64))
+    assert bytes(tokens) == b"<model><text>Yes.<"
+
+
+class Thinking:
+    """A template that opens a reasoning block in the generation prompt and
+    closes an empty one before an assistant's text, with "\n\n" one token and
+    "\n" another (as Qwen3.8's tokenizer does)."""
+
+    SPECIAL = {"\n\n": 1000, "<|end|>": 1001}
+    eos_token_id = 1002
+
+    def apply_chat_template(self, messages, tools=None, tokenize=True, return_dict=False,
+                            add_generation_prompt=True, **template):
+        text = "".join(
+            f"<a><think>\n\n</think>\n\n{m['content']}<|end|>" if m["role"] == "assistant"
+            else f"<{m['role']}>{m['content']}<|end|>" for m in messages
+        )
+        return self.encode(text + ("<a><think>\n" if add_generation_prompt else ""))
+
+    def encode(self, text, add_special_tokens=False):
+        out, i = [], 0
+        while i < len(text):
+            for word, token in self.SPECIAL.items():
+                if text.startswith(word, i):
+                    out.append(token)
+                    i += len(word)
+                    break
+            else:
+                out.extend(text[i].encode())
+                i += 1
+        return out
+
+    def decode(self, tokens):
+        names = {t: w for w, t in self.SPECIAL.items()}
+        return "".join(names[t] if t in names else bytes([t]).decode() for t in tokens if t != self.eos_token_id)
+
+
+def test_the_teachers_answer_follows_a_closed_reasoning_block(config):
+    """Qwen3.8's generation prompt ends on "<think>\n" and its template writes
+    "<think>\n\n</think>\n\n" before an answer: the newlines are other tokens,
+    so the token prefixes differ. Read as text they agree, and the answer is
+    trained after the closed block, not inside an open one (where every
+    teacher's answer was trained before, ended by the turn's end and never
+    by "</think>")."""
+    from dataclasses import replace
+
+    from songe.sleep.prompts import answer_tokens
+
+    tokenizer = Thinking()
+    scene = make("practice:s#v1") | {"teacher_answer": {"content": "Yes.", "finished": True}}
+    tokens = answer_tokens(tokenizer, scene, replace(config, response_tokens=64))
+    assert tokenizer.decode(tokens) == "\n</think>\n\nYes.<|end|>"
+
+
+def test_the_turns_end_is_left_out_of_the_divergence_while_the_answer_goes_on(config):
+    """A teacher shown the note puts end-of-turn mass after the lesson's own
+    sentence, and matching it taught the student to stop there: where the
+    teacher's answer goes on, the turn's end is not compared; at the
+    answer's own end it is."""
+    from dataclasses import replace
+
+    from songe.sleep.prompts import answer_goes_on, answer_tokens, ending_tokens
+
+    tokenizer = Thinking()
+    scene = make("practice:s#v1") | {"teacher_answer": {"content": "Yes. More.", "finished": True}}
+    y = answer_tokens(tokenizer, scene, replace(config, response_tokens=64))
+    assert ending_tokens(tokenizer, scene) == [1001, 1002]
+    assert answer_goes_on(tokenizer, scene, y) == [True] * (len(y) - 1) + [False]
+    cut = scene | {"teacher_answer": {"content": "Yes. More.", "finished": False}}
+    assert all(answer_goes_on(tokenizer, cut, answer_tokens(tokenizer, cut, replace(config, response_tokens=64))))
 
 
 def test_an_agents_practice_scene_asks_its_teacher_for_an_action_not_a_reply(config):
@@ -169,7 +293,11 @@ def test_an_agents_practice_scene_asks_its_teacher_for_an_action_not_a_reply(con
     assert aside.startswith("(Not part of the conversation.") and note in aside
     assert aside.endswith("\nRespond now with your own action." + closing) and "write the reply" not in aside
     plain = json.loads(bytes(paired_prompts(Tokenizer(), scene, config)[1]))["messages"][-1]["content"]
-    assert plain.endswith("\nNow write the reply to the message above." + closing)
+    assert plain.endswith(
+        "\nNow write the reply to the message above. Follow the note where it applies and do not"
+        " mention it. Change only what the note is about; keep everything else as you would write it"
+        " without the note: the same content, detail and length.)"
+    )
 
 
 def test_review_note_organises_only_the_teacher_hindsight(config, store):
@@ -211,6 +339,32 @@ def test_review_note_organises_only_the_teacher_hindsight(config, store):
     assert "Overwrote" not in note["messages"][-1]["content"]
 
 
+def test_schema_7_moves_the_saved_old_training_defaults_and_keeps_choices(tmp_path):
+    """init writes the defaults into config.toml, so an installation from
+    before would keep the learning rate that moved nothing and three scenes
+    per lesson."""
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "config_schema = 6\nrank = 64\nlearning_rate = 5e-6\npractice_per_signal = 3\nslice_limit = 72\n",
+        encoding="utf-8",
+    )
+    config = Config.load(tmp_path)
+    assert (config.learning_rate, config.practice_per_signal, config.passes) == (1e-4, 24, 4)
+    assert (config.rank, config.lora_scale, config.slice_limit) == (16, 2.0, 512)
+    assert config.config_schema == Config.config_schema == 7
+    # Explicit choices survive, and the migration runs once.
+    path.write_text(
+        "config_schema = 6\nrank = 32\nlearning_rate = 2e-5\npractice_per_signal = 5\n", encoding="utf-8"
+    )
+    chosen = Config.load(tmp_path)
+    assert (chosen.rank, chosen.learning_rate, chosen.practice_per_signal) == (32, 2e-5, 5)
+    path.write_text(
+        "config_schema = 7\nrank = 64\nlearning_rate = 5e-6\npractice_per_signal = 3\n", encoding="utf-8"
+    )
+    kept = Config.load(tmp_path)
+    assert (kept.rank, kept.learning_rate, kept.practice_per_signal) == (64, 5e-6, 3)
+
+
 def test_schema_5_moves_saved_old_defaults_to_opsd_and_keeps_choices(tmp_path):
     path = tmp_path / "config.toml"
     old = (
@@ -221,7 +375,8 @@ def test_schema_5_moves_saved_old_defaults_to_opsd_and_keeps_choices(tmp_path):
     )
     path.write_text(old, encoding="utf-8")
     config = Config.load(tmp_path)
-    assert (config.rank, config.lora_scale, config.learning_rate) == (64, 2.0, 5e-6)
+    # The rank is back at 16 since schema 7 (measured, see config.py).
+    assert (config.rank, config.lora_scale, config.learning_rate) == (16, 2.0, 1e-4)
     assert (config.loss, config.vocab_clip) == ("forward_kl", 1.0)
     assert config.config_schema == Config.config_schema
     assert Config() == config

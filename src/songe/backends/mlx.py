@@ -10,7 +10,13 @@ import math
 import os
 import uuid
 
-from ..sleep.prompts import paired_prompts, response_positions
+from ..sleep.prompts import (
+    answer_goes_on,
+    ending_tokens,
+    lesson_tokens,
+    paired_prompts,
+    response_positions,
+)
 from ..steps import tool_outcome
 from ..storage import private_dir, write_json
 from .objective import divergence, view_key
@@ -482,7 +488,7 @@ class Backend:
         mx = self.mx
         config = self.config
         prompt, teacher_prompt = paired_prompts(self.tokenizer, step, config)
-        y, _, _ = self.sample(prompt, seed=seed)
+        y, forced = lesson_tokens(self, step, prompt, seed)
         chunk = config.token_chunk
         spans = [(s, min(s + chunk, len(y))) for s in range(0, len(y), chunk)]
         # Hindsight steps learn from this cycle's teacher; general anchors keep
@@ -509,16 +515,38 @@ class Backend:
             cache = self.frozen(state) if state is not None else None
             return self._text_model().model(ids, cache=cache)[:, positions]
 
-        def head_divergence(hidden, teacher):
-            return divergence(
+        targeted = forced and config.forced_target_loss
+        # On the teacher's own answer the turn's end is left out of the
+        # divergence wherever the answer goes on (prompts.answer_goes_on).
+        ends = ending_tokens(self.tokenizer, step) if forced else []
+        goes_on = answer_goes_on(self.tokenizer, step, y) if ends else []
+
+        def head_divergence(hidden, teacher, target, going):
+            student = self.head(hidden)
+            matched = student
+            if ends:
+                column = mx.zeros((student.shape[-1],), dtype=mx.bool_)
+                column[mx.array(ends)] = True
+                drop = going[None, :, None] & column[None, None, :]
+                matched = mx.where(drop, -1e4, student)
+                teacher = mx.where(drop, -1e4, teacher)
+            value = divergence(
                 mx,
-                self.head(hidden),
+                matched,
                 teacher,
                 config.loss,
                 config.beta,
                 config.teacher_top_k,
-                clip=config.vocab_clip,
+                # The clip bounds what a rollout's stray tokens can add. On the
+                # teacher's own answer the largest terms are the lesson itself.
+                clip=0.0 if forced else config.vocab_clip,
             )
+            if not targeted:
+                return value
+            # Along the teacher's own answer the answer itself is a target too
+            # (forced_target_loss).
+            logits = student.reshape(-1, student.shape[-1]).astype(mx.float32)
+            return value + self.nn.losses.cross_entropy(logits, target, reduction="mean")
 
         checkpointed = mx.checkpoint(head_divergence)
 
@@ -526,7 +554,8 @@ class Backend:
             states = hidden()
             total = 0.0
             for (s, e), teacher in zip(spans, teacher_logits, strict=True):
-                total = total + checkpointed(states[:, s:e], teacher) * (
+                going = mx.array(goes_on[s:e] if goes_on else [False] * (e - s))
+                total = total + checkpointed(states[:, s:e], teacher, mx.array(y[s:e]), going) * (
                     (e - s) / len(y)
                 )
             return total

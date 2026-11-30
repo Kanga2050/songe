@@ -199,7 +199,7 @@ def placebo_for(practice_id, signal, lessons):
     return others[h % len(others)], h % 2 == 0
 
 
-async def teacher_reply(reader, row, context=None, **how):
+async def teacher_reply(reader, row, context=None, draft=None, **how):
     """The served model's answer to the scene (or to `context`, a later
     point of it) with its note shown; with tools, asked for its action."""
     import httpx
@@ -210,12 +210,12 @@ async def teacher_reply(reader, row, context=None, **how):
     agent = bool(how.get("tools"))
     how = {"max_tokens": ANSWER_TOKENS} | how
     try:
-        return await reader.reply(practice_messages(context, row["teacher_note"], tools=agent), **how)
+        return await reader.reply(practice_messages(context, row["teacher_note"], tools=agent, draft=draft), **how)
     except httpx.HTTPStatusError as exc:
         if not 400 <= exc.response.status_code < 500:
             raise
         # A chat template that takes no second user message in a row.
-        return await reader.reply(practice_messages(context, row["teacher_note"], merged=True, tools=agent), **how)
+        return await reader.reply(practice_messages(context, row["teacher_note"], merged=True, tools=agent, draft=draft), **how)
 
 
 def lost_in_reasoning(answer):
@@ -234,17 +234,34 @@ async def two_answers(row, reader, context=None, tools=None):
     a server got no plain-chat practice at all. Both answers are then asked
     again down HOW_ASKED, and the reader remembers what worked for the scenes
     that follow. An answer asked any other way than the first counts as
-    reasoned, so it is judged and not stored to train along."""
+    reasoned: what its user would see of it is stored to train along."""
+    from ..quick import visible
+
     first = getattr(reader, "reply_how", 0)
     context = row["messages"] if context is None else context
     extra = {"tools": tools, "max_tokens": AGENT_TOKENS} if tools else {}
     for how in range(first, len(HOW_ASKED)):
         plain = await reader.reply(context, **({"max_tokens": ANSWER_TOKENS} | HOW_ASKED[how] | extra))
-        taught = await teacher_reply(reader, row, context, **(HOW_ASKED[how] | extra))
+        taught = await teacher_reply(reader, row, context, draft=None if tools else (visible(plain["content"]) or None), **(HOW_ASKED[how] | extra))
         if not (lost_in_reasoning(plain) or lost_in_reasoning(taught)):
             break
     reader.reply_how = how
     return plain, taught | {"reasoned": taught["reasoned"] or how > 0}
+
+
+async def plain_answer(reader, messages):
+    """The served model's own answer to a conversation, asked the way its
+    users ask ({"content", "finished"}, what its user sees), or None when it
+    gave nothing to show. A contrast scene trains along it."""
+    from ..quick import visible
+
+    first = getattr(reader, "reply_how", 0)
+    for how in range(first, len(HOW_ASKED)):
+        answer = await reader.reply(messages, **({"max_tokens": ANSWER_TOKENS} | HOW_ASKED[how]))
+        if not lost_in_reasoning(answer):
+            break
+    text = visible(answer["content"]) if answer["reasoned"] or how > 0 else answer["content"]
+    return {"content": text, "finished": answer["finished"]} if text and text.strip() else None
 
 
 def acted(answer):
@@ -352,10 +369,14 @@ async def check(row, signal, items, reader, lessons, *, plain=False):
         c["changes"], found, taught = await changes(row, signal, reader, agent=agent)
         why.update(found)
         # What a Deep Dream can train this scene along: the answer with the
-        # note, unless the server reasons first (the scene's own prompt does
-        # not lead into that reasoning).
-        if plain and c["changes"] and not taught["reasoned"]:
-            row["teacher_answer"] = {"content": taught["content"], "finished": taught["finished"]}
+        # note. A server that reasons first gets the part its user sees,
+        # without the reasoning: reasoning was all it trained on otherwise.
+        if plain and c["changes"]:
+            from ..quick import visible
+
+            text = visible(taught["content"]) if taught["reasoned"] else taught["content"]
+            if text:
+                row["teacher_answer"] = {"content": text, "finished": taught["finished"]}
     elif all(c[k] for k in ORDER[:4]) and c["reached"] is not False:
         placebo, real_first = placebo_for(row["id"], signal, lessons)
         real = signal["lesson"]

@@ -9,6 +9,7 @@ import pytest
 
 from songe.practice import store as practice
 from songe.practice.checks import STOCK_LESSONS, placebo_for
+from songe.quick import visible
 from songe.reading import store as reading
 from songe.reading import timeline
 from tests.test_reading import SCENE, FakeReader, args, record_session
@@ -293,7 +294,8 @@ class ChatWriter(FakeReader):
         assert name == "changes"
         if self.follows in ("A", "B", "both", "neither"):
             return {"follows": self.follows}
-        wanted = self.taught if self.follows == "taught" else self.plain
+        # The judge is shown what the user sees: no reasoning.
+        wanted = visible(self.taught if self.follows == "taught" else self.plain)
         first = prompt.split("Answer A:\n", 1)[1].split("\n\nAnswer B:", 1)[0]
         return {"follows": "A" if first == wanted else "B"}
 
@@ -372,6 +374,15 @@ def test_a_plain_scene_is_kept_when_the_judge_cannot_tell_in_one_order(store, mo
     assert rows[0]["teacher_answer"] == {"content": "uv add it", "finished": True}
 
 
+def test_a_kept_plain_scene_carries_its_answer_into_training(store, monkeypatch):
+    from songe.practice import pool
+
+    chat_written(store, monkeypatch, ChatWriter())
+    steps = pool.practice_steps(store) + pool.practice_steps(store, split="held_out")
+    assert len(steps) == 3
+    assert all(s["teacher_answer"] == {"content": "uv add it", "finished": True} for s in steps)
+
+
 def test_a_plain_scene_the_note_does_not_change_is_dropped(store, monkeypatch):
     # The same answer with and without the note: nothing to learn here, and
     # the judge is not asked.
@@ -386,12 +397,14 @@ def test_a_plain_scene_the_note_does_not_change_is_dropped(store, monkeypatch):
         assert {r["drop"] for r in store_rows} == {"changes"}, follows
 
 
-def test_a_plain_scene_of_a_reasoning_server_is_kept_without_an_answer(store, monkeypatch):
-    """A server that reasons first: the scene is still judged on what the
-    user would see, but its answer is not stored (the scene's own prompt
-    does not lead into that reasoning)."""
-    rows = chat_written(store, monkeypatch, ChatWriter(reasoned=True))
-    assert all(r["drop"] is None and "teacher_answer" not in r for r in rows)
+def test_a_plain_scene_of_a_reasoning_server_stores_the_answer_without_its_reasoning(store, monkeypatch):
+    """A server that reasons first: the scene is judged on what the user
+    would see, and that is what is stored to train along. Without it a
+    reasoning model (Inkling-2) trained on its own reasoning only."""
+    writer = ChatWriter(taught="<think>The note says uv.</think>uv add it", reasoned=True)
+    rows = chat_written(store, monkeypatch, writer)
+    assert all(r["drop"] is None for r in rows)
+    assert all(r["teacher_answer"] == {"content": "uv add it", "finished": True} for r in rows)
 
 
 class Reasoner(ChatWriter):
@@ -417,21 +430,22 @@ def test_a_server_whose_reasoning_takes_the_whole_room_still_gets_plain_scenes(s
     """Empty content, reasoning present, cut off: both answers looked the
     same and every scene was dropped, so a reasoning server got no plain-chat
     practice. The two answers are asked again with reasoning switched off,
-    and the scenes after the first start there. Judged, kept, and never
-    stored to train along: as served, the model reasons first."""
+    and the scenes after the first start there. Judged, kept, and the
+    answer stored to train along."""
     writer = Reasoner(switch=True)
     rows = chat_written(store, monkeypatch, writer)
-    assert all(r["drop"] is None and "teacher_answer" not in r for r in rows)
+    assert all(r["drop"] is None and r["teacher_answer"]["content"] == "uv add it" for r in rows)
     assert writer.how == [(None, 384)] * 2 + [(False, 384)] * 6
 
 
 def test_a_server_that_ignores_the_reasoning_switches_is_given_more_room(store, monkeypatch):
     writer = Reasoner(switch=False)
     rows = chat_written(store, monkeypatch, writer)
-    assert all(r["drop"] is None and "teacher_answer" not in r for r in rows)
+    assert all(r["drop"] is None and r["teacher_answer"]["content"] == "uv add it" for r in rows)
     assert writer.how == [(None, 384)] * 2 + [(False, 384)] * 2 + [(None, 384 + 2048)] * 6
     # A reply that is still empty with all that room is a scene the note did not change.
     writer = Reasoner(switch=False)
+    writer.messages = ["How do I add scipy to this environment?"]
     monkeypatch.setattr("songe.practice.checks.HOW_ASKED", ({}, {"think": False}))
     rows = chat_written(store, monkeypatch, writer, variants=(4,))
     assert rows[-1]["drop"] == "changes" and rows[-1]["id"].endswith("#v4")
@@ -607,3 +621,156 @@ def test_an_agent_without_file_tools_is_told_its_scenes_use_its_own():
     assert "no file or shell tools" in said and "- archive(id)" in said
     coding = [{"type": "function", "function": {"name": "bash"}}]
     assert "no file or shell tools" not in tools_section(coding, coding)
+
+
+def test_the_answer_with_the_note_is_the_plain_answer_changed_only_where_the_note_asks(store, monkeypatch):
+    """Asked with the note alone, Qwen3.8-27B also wrote less (dates as ISO
+    8601: 8.5 words of 87.5, "When was the first iPhone released?" ->
+    "2007-06-29"); trained toward that, an adapter answered "When did the
+    Titanic sink?" with the date alone. The teacher now edits its own reply
+    without the note, and that edit is what a Dream trains along."""
+    writer = ChatWriter(plain="Run pip install requests. It adds the library to your environment.",
+                        taught="Run uv add requests. It adds the library to your environment.")
+    rows = chat_written(store, monkeypatch, writer)
+    noted = [m[-1]["content"] for m in writer.replied if "Not part of the conversation" in m[-1]["content"]]
+    assert noted and all("<reply>\nRun pip install requests." in c and "Change only what the note is about" in c for c in noted)
+    kept = [r for r in rows if r["drop"] is None]
+    assert kept and all(r["teacher_answer"]["content"] == writer.taught for r in kept)
+
+
+def short_of_kept(store, pick="neither"):
+    """A lesson whose scenes are all dropped (the forced choice picks
+    neither lesson), written with a kept target."""
+    corrected_twice(store)
+    writer = Writer(pick=pick)
+    asyncio.run(practice.write(store, writer, 3, kept=2, most=9))
+    return practice.practice(store), writer
+
+
+def test_a_lesson_short_of_kept_scenes_gets_more_rounds_up_to_the_most(store):
+    """Persona run (a mail agent): 21 scenes written, 2 kept, and a Dream
+    trained one step on them. A lesson with fewer kept scenes than
+    practice_kept is written again, practice_per_signal at a time, until
+    practice_written_max."""
+    rows, writer = short_of_kept(store)
+    assert [r["variant"] for r in rows] == list(range(1, 10))
+    assert all(r["drop"] == "matters" for r in rows)
+    assert practice.wanted(store, 3, 2, 9) == []
+    # Without the target, three are written, as before.
+    assert practice.wanted(store, 3) == []
+
+
+def test_rounds_stop_once_a_lesson_has_its_kept_scenes(store):
+    rows, _ = short_of_kept(store, pick=None)
+    assert len(rows) == 3 and all(r["drop"] is None for r in rows)
+    assert practice.wanted(store, 3, 2, 9) == []
+
+
+def test_written_cap_can_be_smaller_than_the_round_size(store):
+    corrected_twice(store)
+    todo = practice.wanted(store, 24, kept=16, most=5)
+    assert todo and all(variants == [1, 2, 3, 4, 5] for _, variants in todo)
+
+
+def test_new_rounds_do_not_count_the_same_plain_request_again():
+    writer = Writer(scene={"messages": ["Which file owns this error?", "Why is this check failing?", "Where does the import come from?"]})
+    request = {"messages": [{"role": "user", "content": "Check this file"}]}
+    first = asyncio.run(practice.like_messages(writer, request, 3))
+    assert first
+    repeated = asyncio.run(practice.like_messages(writer, request, 3, written=first))
+    assert repeated == []
+
+
+class ContrastWriter(Writer):
+    """Writes Writer's scenes, everyday messages when asked for contrast,
+    and answers any conversation plainly."""
+
+    EVERYDAY = ["How long do I boil an egg?", "What is DNS, in simple terms?"]
+
+    async def ask(self, prompt, schema, name, *, temperature=0, max_tokens=None):
+        if name == "dream" and "nothing to do with a good answer" in prompt:
+            self.prompts.append(prompt)
+            return {"messages": list(self.EVERYDAY)}
+        return await super().ask(prompt, schema, name, temperature=temperature, max_tokens=max_tokens)
+
+    async def reply(self, messages, *, max_tokens, temperature=0, think=None):
+        return {"content": "A full answer to: " + messages[-1]["content"], "finished": True, "reasoned": False}
+
+
+def test_contrast_scenes_train_beside_their_lesson_toward_the_plain_answer(store, monkeypatch):
+    """Notes reached where they did not belong: "Use three lines per mail"
+    cut general answers from 423 words to 33. Each lesson with a kept scene
+    gets everyday messages with no system prompt, trained with no note
+    along the model's own answer."""
+    from songe.practice import pool
+
+    corrected_twice(store)
+    writer = ContrastWriter()
+    asyncio.run(practice.write(store, writer, 1, contrast=2))
+    contrast = [r for r in practice.practice(store) if r.get("contrast")]
+    assert [r["messages"] for r in contrast] == [[{"role": "user", "content": m}] for m in ContrastWriter.EVERYDAY]
+    assert all(r["drop"] is None and r["teacher_note"] == "" for r in contrast)
+    assert contrast[0]["teacher_answer"]["content"] == "A full answer to: How long do I boil an egg?"
+    asked = writer.prompts[-1]
+    assert "Check which file" in asked and "2 messages" in asked
+    assert practice.wanted_contrast(store, 2) == []
+    # They do not count as the lesson's scenes.
+    assert practice.wanted(store, 1) == []
+    monkeypatch.setattr(pool, "held_out", lambda signal_id, extra=(): False)
+    steps = pool.practice_steps(store)
+    lesson = [s for s in steps if not s.get("contrast")]
+    others = [s for s in steps if s.get("contrast")]
+    assert len(lesson) == 1 and len(others) == 2
+    assert all(s["hindsight"] == [] and s["tools"] == [] for s in others)
+    assert others[0]["signal_id"] == "contrast:" + lesson[0]["signal_id"]
+    assert pool.practice_steps(store, split="held_out") == []
+    # A lesson that does not train takes its contrast scenes with it.
+    monkeypatch.setattr(pool, "held_out", lambda signal_id, extra=(): True)
+    assert pool.practice_steps(store) == []
+    assert len(pool.practice_steps(store, split="held_out")) == 1
+
+
+def test_a_short_form_lesson_with_contrast_scenes_trains(store):
+    """A lesson whose teacher answers are short stays a note (pool.stays_note):
+    trained alone, its short form spread to other questions. Its contrast
+    scenes teach where it does not belong, so it trains."""
+    from songe.practice import pool
+
+    corrected_twice(store)
+    asyncio.run(practice.write(store, Writer(), 1))
+    signal = practice.practice(store)[0]["signal_id"]
+    for n in range(2, 8):
+        practice.save(store, {"id": f"{signal}#v{n}", "signal_id": signal, "drop": None, "messages": [{"role": "user", "content": "x"}],
+                              "teacher_answer": {"content": "Short.", "finished": True}})
+    assert signal in pool.stays_note(store)
+    practice.save(store, {"id": f"{signal}#c1", "signal_id": signal, "drop": None, "contrast": True,
+                          "messages": [{"role": "user", "content": "y"}],
+                          "teacher_answer": {"content": "A long answer " * 30, "finished": True}})
+    assert signal not in pool.stays_note(store)
+
+
+def test_calibration_revisions_exclude_contrast_without_a_training_lesson(store, monkeypatch):
+    from songe.config import Config
+    from songe.practice import pool
+    from songe.sleep import calibration_state
+    from songe.steps import revision_id
+
+    monkeypatch.setattr(pool, "not_admitted", lambda store: set())
+    train, held, reserved = "train-lesson", "held-lesson", "reserved-lesson"
+    monkeypatch.setattr(pool, "held_out", lambda signal, extra=(): signal == held)
+    store.set(pool.EXTRA_HELD_OUT_SCENES, [reserved + "#v1"])
+    for signal in (train, held, reserved):
+        for suffix, contrast in (("v1", False), ("c1", True)):
+            practice.save(store, {"id": signal + "#" + suffix, "signal_id": signal,
+                                  "drop": None, "teacher_note": "A lesson.", "messages": [{"role": "user", "content": "a new task"}],
+                                  **({"contrast": True} if contrast else {})})
+    steps = pool.practice_steps(store) + pool.practice_steps(store, split="held_out")
+    expected = {s["id"]: revision_id(s) for s in steps}
+    assert len(expected) == 4
+    assert pool.practice_revisions(store) == expected
+    # A completed measurement must stay complete on the next scheduler tick.
+    config = Config(learning="dreams")
+    store.set("calibration", {"rows": [{"sequence": 1}], "samples": [], "progress": {
+        "complete": True, "policy": calibration_state.policy_key(config),
+        "pool": calibration_state.revisions_key(expected)}})
+    assert not calibration_state._needs_growth(config, store)

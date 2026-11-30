@@ -264,6 +264,20 @@ def slice_duration(config, calibration, gaps=(), elapsed=0, measured=0):
     return max(unit, min(config.slice_max_seconds, remaining))
 
 
+def adapter_rank(version):
+    """The LoRA rank a version's adapter was trained at (peft's "r", MLX's
+    lora_parameters.rank), or None when there is none or it cannot be read."""
+    path = (version or {}).get("training_adapter") or (version or {}).get("adapter")
+    if not path:
+        return None
+    try:
+        saved = json.loads((Path(path) / "adapter_config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    rank = saved.get("r") or (saved.get("lora_parameters") or {}).get("rank")
+    return rank if isinstance(rank, int) else None
+
+
 def rebuild_reason(config, store):
     if (
         store.get("deep_rebuild_requested", False)
@@ -273,6 +287,10 @@ def rebuild_reason(config, store):
         return "forget requested"
     if store.get("trained_base") not in (None, base_fingerprint(config)):
         return "base changed"
+    if adapter_rank(store.version()) not in (None, config.rank):
+        # A cycle continues the current adapter, and one of another rank
+        # cannot be loaded into this rank's weights (a changed default).
+        return "rank changed"
     if (
         store.get("cumulative_drift", 0)
         >= config.general_drift_limit * config.rebuild_drift_fraction
@@ -3188,8 +3206,9 @@ class ModelScheduler(Scheduler):
                     await asyncio.to_thread(self.missing_packages, row["id"]))
                 if untrainable:
                     logger.warning("practice_skipped %s: missing packages", row["id"])
+                volume = self.config_for(row["id"])
                 wants_practice = practice and not untrainable and await asyncio.to_thread(
-                    practice_store.wanted, learner, per_signal
+                    practice_store.wants, learner, volume
                 )
                 if not unread and not wants_practice:
                     if quick:
@@ -3228,7 +3247,7 @@ class ModelScheduler(Scheduler):
 
                 async def read_then_write(
                     learner=learner, reader=reader, per_signal=per_signal,
-                    activity=activity, model=row["id"], untrainable=untrainable,
+                    activity=activity, model=row["id"], untrainable=untrainable, volume=volume,
                 ):
                     last = [time.monotonic()]
 
@@ -3304,7 +3323,11 @@ class ModelScheduler(Scheduler):
                     written = 0
                     if practice and not untrainable:
                         activity["stage"] = "practice"
-                        written = await practice_store.write(learner, reader, per_signal)
+                        written = await practice_store.write(
+                            learner, reader, per_signal,
+                            kept=volume.practice_kept, most=volume.practice_written_max,
+                            contrast=volume.practice_contrast, seconds=volume.practice_seconds,
+                        )
                         self.practice_failures, self.practice_failing_since = 0, None
                         reader.log_stats("practice")
                         if written:
