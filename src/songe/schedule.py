@@ -2146,7 +2146,10 @@ class ModelScheduler(Scheduler):
                     (learner.model_id,),
                 ).fetchone()
             )
-        return digest([signals, INTERPRET, POLICY_VERSION])
+            read = list(db.execute(
+                "SELECT COUNT(*), MAX(revision) FROM read_sessions WHERE model_id=?", (learner.model_id,),
+            ).fetchone())
+        return digest([signals, read, INTERPRET, POLICY_VERSION])
 
     async def quick_now(self, model):
         """Quick Dream now: the newest unread conversations within the budget,

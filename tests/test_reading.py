@@ -788,7 +788,8 @@ ANSWERS = {
     "lesson": {"lesson": "Check the file first.", "short": "Check the file first.",
                "instance": "x.py", "generality": "kind", "verifiable": None},
     "review": {"signals": []},
-    "note_kind": {"kind": "none", "durability": "none", "text": "", "scope": "", "evidence": ""},
+    "note_kind": {"kind": "none", "durability": "none", "text": "", "scope": "", "evidence": "", "identity": ""},
+    "note_same": {"same": 0},
     "dream": None,  # filled below
     "matters": {"why": "it is about this file", "answer": "A"},
 }
@@ -890,7 +891,7 @@ async def test_a_deep_dreams_reading_writes_the_notes_before_practice(config, st
     record_session(store, reply_text="Check the target file before editing.")
     monkeypatch.setitem(ANSWERS, "note_kind", {
         "kind": "procedure", "durability": "recurring", "text": "Read the target file before making edits.",
-        "scope": "editing project files", "evidence": "Check the target file before editing."})
+        "scope": "editing project files", "evidence": "Check the target file before editing.", "identity": ""})
     learner = store.scoped("learner")
     scheduler, _ = scheduler_for(config, store, monkeypatch, loaded=["learner"])
     assert quick.active(learner) == []
@@ -963,7 +964,7 @@ async def test_quick_dream_reads_then_puts_the_lessons_in_the_prompt(config, sto
     monkeypatch.setitem(ANSWERS, "review_lesson", {"scope": "general", "covered_by": 0})
     monkeypatch.setitem(ANSWERS, "note_kind", {
         "kind": "procedure", "durability": "explicit", "text": "Preserve existing entry points during renames.",
-        "scope": "renaming code in this project", "evidence": "Always keep the old entry point working."})
+        "scope": "renaming code in this project", "evidence": "Always keep the old entry point working.", "identity": ""})
     scheduler, asked = scheduler_for(config, store, monkeypatch, loaded=["learner"])
     # Pressed Quick Dream: reads the newest conversation, then the lessons.
     assert await scheduler.quick_now("learner") == 1

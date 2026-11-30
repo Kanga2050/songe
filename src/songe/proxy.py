@@ -67,7 +67,10 @@ class LessonPins:
     def __init__(self, size=2048):
         from collections import OrderedDict
 
+        from .notes import TurnCache
+
         self.size, self.pins = size, OrderedDict()
+        self.turns = TurnCache(size)
 
     @staticmethod
     def key(learner, messages, session_id):
@@ -109,7 +112,8 @@ class LessonPins:
         from . import notes, quick
 
         snapshot = await asyncio.to_thread(self.snapshot_for, learner, messages, session_id)
-        return quick.block(await notes.select(snapshot, messages, reader, tools))
+        return quick.block(await notes.select(snapshot, messages, reader, tools, cache=self.turns,
+                                             namespace=self.key(learner, messages, session_id)))
 
 
 def with_lessons(messages, text):

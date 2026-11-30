@@ -1,4 +1,6 @@
+import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,9 +15,9 @@ def interpretation(**changes):
             "scope": "email summaries", "evidence": "three lines per mail", **changes}
 
 
-def signal(store, sid, said, note, session="s"):
+def signal(store, sid, said, note, session="s", revision=1):
     s = {"id": sid, "session": session, "source": "user", "type": "correction", "text": said,
-         "lesson": said, "short": said, "turn_kind": "lasting", "generality": "always", "revision": 1}
+         "lesson": said, "short": said, "turn_kind": "lasting", "generality": "always", "revision": revision}
     with store.connect() as db:
         db.execute("INSERT INTO signals VALUES (?,?,?,?,?,NULL)", (sid, store.model_id, session, 1, json.dumps(s)))
     store.set(notes.KEY, (store.get(notes.KEY) or {}) | {sid: note})
@@ -98,6 +100,151 @@ class Router:
         if isinstance(answer, Exception):
             raise answer
         return answer
+
+
+def agent_request():
+    # Real project instructions, as a coding client carries in its system
+    # prompt, rather than padding a toy request with repeated characters.
+    contracts = (Path(__file__).parents[1] / "docs" / "CONTRACTS.md").read_text()
+    development = (Path(__file__).parents[1] / "docs" / "DEVELOPMENT.md").read_text()
+    system = "You are the coding agent for Songe. Working directory: /work/songe\n" + contracts + development
+    assert len(system) > 30000
+    names = ["read_file", "write_file", "apply_patch", "list_directory", "search_files", "run_command",
+             "git_status", "git_diff", "git_log", "git_show", "git_branch", "git_checkout", "git_commit",
+             "git_fetch", "git_push", "list_issues", "read_issue", "list_pulls", "read_pull", "read_checks",
+             "read_test_log", "start_task", "update_task", "finish_task"]
+    tools = [{"type": "function", "function": {"name": name, "parameters": {"type": "object"}}} for name in names]
+    return [{"role": "system", "content": system},
+            {"role": "user", "content": "Fix the mail summary bug: preserve the details when rendering three lines."}], tools
+
+
+@pytest.mark.asyncio
+async def test_real_agent_sized_context_keeps_notes_and_uses_a_bounded_digest():
+    messages, tools = agent_request()
+    lesson = interpretation()
+    router = Router([{"applies": [1]}])
+    assert await notes.select([lesson], messages, router, tools) == [lesson]
+    prompt = router.prompts[0]
+    assert len(prompt) < 23000
+    assert "You are the coding agent" in prompt and "Fix the mail summary bug" in prompt
+    assert "truncated" in prompt and "email summaries" in prompt
+    assert all(tool["function"]["name"] in prompt for tool in tools)
+
+
+@pytest.mark.asyncio
+async def test_ten_tool_steps_reuse_one_user_turn_decision(store):
+    lesson = interpretation()
+    store.set(quick.KEY, {"lessons": [lesson]})
+    pins = LessonPins()
+    router = Router([{"applies": [1]}, {"applies": []}])
+    messages, tools = agent_request()
+    original = json.dumps(messages)
+    assert lesson["text"] in await pins.selected_for(store, messages, router, "agent", tools)
+    assert json.dumps(messages) == original
+    for i in range(10):
+        messages += [{"role": "assistant", "tool_calls": [{"id": str(i), "type": "function", "function": {
+            "name": "read_file", "arguments": '{"path":"mail.py"}'}}]},
+            {"role": "tool", "tool_call_id": str(i), "content": "mail source and test output"}]
+        # Clients can change their tool menu during a single user's task.
+        assert lesson["text"] in await pins.selected_for(store, messages, router, "agent", tools[:20])
+    assert len(router.prompts) == 1
+    # Identical words on a later turn still get a fresh decision.
+    messages += [{"role": "assistant", "content": "Done."}, dict(messages[1])]
+    assert await pins.selected_for(store, messages, router, "agent", tools) == ""
+    assert len(router.prompts) == 2
+
+
+@pytest.mark.asyncio
+async def test_concurrent_continuations_share_the_routing_call():
+    started, release = asyncio.Event(), asyncio.Event()
+    class SlowRouter(Router):
+        async def ask(self, *args, **kwargs):
+            started.set()
+            await release.wait()
+            return await super().ask(*args, **kwargs)
+    router, cache = SlowRouter([{"applies": [1]}]), notes.TurnCache()
+    messages = [{"role": "user", "content": "Summarize the new emails."}]
+    lesson = interpretation()
+    first = asyncio.create_task(notes.select([lesson], messages, router, cache=cache))
+    await started.wait()
+    second = asyncio.create_task(notes.select([lesson], messages + [{"role": "tool", "content": "mail"}], router, cache=cache))
+    release.set()
+    assert await first == await second == [lesson]
+    assert len(router.prompts) == 1
+
+
+@pytest.mark.asyncio
+async def test_everywhere_needs_no_call_and_mixed_notes_route_only_conditional_scopes():
+    universal = interpretation(scope="all requests", text="Use British spelling throughout.")
+    conditional = interpretation()
+    messages = [{"role": "user", "content": "Explain database indexes."}]
+    assert await notes.select([universal], messages, Router([])) == [universal]
+    router = Router([{"applies": []}])
+    assert await notes.select([universal, conditional], messages, router) == [universal]
+    assert "1. email summaries" in router.prompts[0] and "all requests" not in router.prompts[0]
+    bound = universal | {"project": "/work/other"}
+    assert await notes.select([bound], messages, Router([])) == []
+
+
+def test_digest_bounds_json_escaping_and_keeps_the_latest_user_qualifier():
+    text = '\\"\n' * 15000 + "For this task only, use five lines."
+    result = notes.clipped(text, 10000)
+    assert len(json.dumps(result, ensure_ascii=False)) <= 10000
+    assert result.endswith("For this task only, use five lines.")
+
+
+def test_resource_identity_is_grounded_and_current_artifact_properties_are_not_standing_facts():
+    said = "Clients/Acorn. not 'Acorn Foods'. its right there in the list"
+    fact = interpretation(kind="fact", text="The existing client directory is Clients/Acorn.",
+                          scope="filing documents for Acorn", evidence="Clients/Acorn", identity="Clients/Acorn")
+    assert notes.interpreted(fact, said)["kind"] == "fact"
+    assert notes.interpreted(fact | {"identity": "Clients/Invented"}, said) == {"kind": "none"}
+    observation = interpretation(kind="fact", text="The current export uses comma-separated decimal values.",
+                                 scope="bank CSV processing", evidence="the amount column uses commas", identity="")
+    assert notes.interpreted(observation, "the amount column uses commas") == {"kind": "none"}
+
+
+@pytest.mark.asyncio
+async def test_opening_ooc_correction_is_note_only_evidence(config, store, monkeypatch):
+    opening = "(ooc: past tense pls. third person. it keeps slipping back)"
+    with store.connect() as db:
+        db.execute("INSERT INTO read_sessions VALUES (?,?,?,?)", ("roleplay", store.model_id, 1, 0))
+    monkeypatch.setattr(notes.timeline, "sessions", lambda db: {"roleplay": [1]})
+    monkeypatch.setattr(notes.reading, "load_session", lambda *args: ([], [{"kind": "user", "content": opening}]))
+    router = Router([interpretation(text="Narrate ongoing roleplay in past tense and third person.",
+                                   scope="roleplay narration", evidence="past tense pls. third person.")])
+    router.think = set()
+    assert await notes.prepare(store, router)
+    assert notes.reading.signals(store) == []  # Never becomes a training signal.
+    quick.quick_dream(store, config)
+    assert [n["text"] for n in quick.active(store)] == ["Narrate ongoing roleplay in past tense and third person."]
+
+
+@pytest.mark.asyncio
+async def test_unread_opening_and_opening_task_are_not_new_note_evidence(store, monkeypatch):
+    monkeypatch.setattr(notes.timeline, "sessions", lambda db: {"unread": [2], "task": [1]})
+    with store.connect() as db:
+        db.execute("INSERT INTO read_sessions VALUES (?,?,?,?)", ("task", store.model_id, 1, 0))
+    def load(store, ids):
+        text = "(ooc: past tense pls)" if ids == [2] else "For this sheet make overdue rows red."
+        return [], [{"kind": "user", "content": text}]
+    monkeypatch.setattr(notes.reading, "load_session", load)
+    router = Router([])
+    router.think = set()
+    assert await notes.prepare(store, router)
+    assert router.prompts == [] and store.get(notes.KEY) == {}
+
+
+def test_equivalent_recurring_scopes_keep_newest_operational_wording(config, store):
+    first = interpretation(kind="procedure", durability="recurring", scope="questions answered from supplied notes",
+                           text="State explicitly when the supplied notes do not contain the answer.", _same="a")
+    second = first | {"scope": "answers grounded in supplied source notes",
+                      "text": "Say the answer is not in the supplied notes when they do not contain it."}
+    signal(store, "a", "then say its not there", first, "one")
+    signal(store, "b", "its not in my notes, then say that", second, "two", revision=2)
+    quick.quick_dream(store, config)
+    assert len(quick.active(store)) == 1
+    assert quick.active(store)[0]["text"] == second["text"]
 
 
 @pytest.mark.asyncio
