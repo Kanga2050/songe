@@ -164,3 +164,30 @@ def test_cached_actions_render_a_logged_tool_history_without_mutating_it():
     assert tokens is not None
     assert "m4" in ToolTokenizer().decode(tokens) and "old" not in ToolTokenizer().decode(tokens)
     assert history == original
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_backfill_saves_finished_scenes_when_a_sibling_stops_or_fails(store, monkeypatch, stopped):
+    from songe.reading import store as reading
+    from songe.reading.client import Stopped
+
+    monkeypatch.setattr(practice, "lesson_signals", lambda store: [SIGNAL])
+    monkeypatch.setattr(reading, "signals", lambda store: [SIGNAL])
+    first, second = scene(), scene()
+    second.update(id=SIGNAL["id"] + "#v2", variant=2)
+    for row in (first, second):
+        practice.save(store, row)
+
+    async def changes(row, *args):
+        if row["variant"] == 1:
+            raise Stopped() if stopped else OSError("fixture server stopped")
+        return True, {}, action("archive_email")
+
+    monkeypatch.setattr(checks, "changes", changes)
+    if stopped:
+        assert asyncio.run(practice.write_answers(store, AgentWriter(), None)) == (1, True)
+    else:
+        with pytest.raises(practice.PracticeFailed, match="fixture server stopped"):
+            asyncio.run(practice.write_answers(store, AgentWriter(), None))
+    assert [r["id"] for r in practice.wanted_answers(store)] == [first["id"]]
+    assert practice.practice(store)[1]["teacher_answer"]["tool_calls"]
