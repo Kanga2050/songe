@@ -747,3 +747,30 @@ def test_an_agent_without_file_tools_is_told_its_scenes_use_its_own():
     assert "no file or shell tools" in said and "- archive(id)" in said
     coding = [{"type": "function", "function": {"name": "bash"}}]
     assert "no file or shell tools" not in tools_section(coding, coding)
+
+
+def test_calibration_revisions_exclude_contrast_without_a_training_lesson(store, monkeypatch):
+    from songe.config import Config
+    from songe.practice import pool
+    from songe.sleep import calibration_state
+    from songe.steps import revision_id
+
+    monkeypatch.setattr(pool, "not_admitted", lambda store: set())
+    train, held, reserved = "train-lesson", "held-lesson", "reserved-lesson"
+    monkeypatch.setattr(pool, "held_out", lambda signal, extra=(): signal == held)
+    store.set(pool.EXTRA_HELD_OUT_SCENES, [reserved + "#v1"])
+    for signal in (train, held, reserved):
+        for suffix, contrast in (("v1", False), ("c1", True)):
+            practice.save(store, {"id": signal + "#" + suffix, "signal_id": signal,
+                                  "drop": None, "messages": [{"role": "user", "content": "a new task"}],
+                                  **({"contrast": True} if contrast else {})})
+    steps = pool.practice_steps(store) + pool.practice_steps(store, split="held_out")
+    expected = {s["id"]: revision_id(s) for s in steps}
+    assert len(expected) == 4
+    assert pool.practice_revisions(store) == expected
+    # A completed measurement must stay complete on the next scheduler tick.
+    config = Config(learning="dreams")
+    store.set("calibration", {"rows": [{"sequence": 1}], "samples": [], "progress": {
+        "complete": True, "policy": calibration_state.policy_key(config),
+        "pool": calibration_state.revisions_key(expected)}})
+    assert not calibration_state._needs_growth(config, store)

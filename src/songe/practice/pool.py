@@ -179,20 +179,27 @@ def stays_note(store):
 
 
 def practice_revisions(store):
-    """{step id: revision} of every kept scene practice_steps returns (both
-    splits), read by SQLite: no scene is decoded. Like there, the scenes of
-    a lesson that may not be learned now are left out: measuring records the
-    scenes it measured, and counting more here asked for a new measurement
-    after every one (live: 87 minutes of measuring, no training)."""
+    """Revisions of both practice splits, using exactly practice_steps' rows.
+
+    Contrast belongs only to a lesson with a training scene. Counting the
+    unused contrast of a held-out lesson made every completed measurement
+    look stale, so the scheduler measured again instead of training.
+    """
     with store.connect() as db:
         rows = db.execute(
-            "SELECT id, rowid, json_extract(payload,'$.signal_id') FROM practice"
+            "SELECT id, rowid, json_extract(payload,'$.signal_id'),"
+            " json_extract(payload,'$.contrast') FROM practice"
             " WHERE model_id=? AND kept=1"
             " AND COALESCE(json_array_length(payload,'$.messages'), 0) > 0",
             (store.model_id,),
         ).fetchall()
     waiting = not_admitted(store) if rows else set()
-    return {"practice:" + scene: rowid for scene, rowid, signal in rows if signal not in waiting}
+    extra = set(store.get(EXTRA_HELD_OUT) or [])
+    scenes = set(store.get(EXTRA_HELD_OUT_SCENES) or [])
+    training = {signal for scene, _, signal, contrast in rows
+                if not contrast and signal not in waiting and not held_out(signal, extra) and scene not in scenes}
+    return {"practice:" + scene: rowid for scene, rowid, signal, contrast in rows
+            if signal not in waiting and (not contrast or signal in training)}
 
 
 MOMENTS_PER_CONVERSATION = 3  # judged.PER_UNIT: a conversation's test moments
