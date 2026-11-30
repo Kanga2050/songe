@@ -1,6 +1,7 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
 
-from songe.sleep.evaluate import evaluate, health
+from songe.sleep.evaluate import ReferenceCache, evaluate, health, references
 
 TEXT = {0: "", 1: "same four words again " * 8, 2: "An ordinary answer.",
         3: '{"name":"read","arguments":{"path":"a.txt"}}'}
@@ -11,7 +12,7 @@ TOOLS = [{"type": "function", "function": {"name": "read", "parameters": {
 def model(config, *, decoder=True):
     calls = []
     result = SimpleNamespace(config=config, tokenizer=SimpleNamespace(chat_template=""),
-                             check=lambda: None, calls=calls, scores=[])
+                             check=lambda: None, base=nullcontext, calls=calls, scores=[])
 
     def sample(prompt, seed, **kwargs):
         calls.append((prompt, seed))
@@ -29,7 +30,7 @@ def model(config, *, decoder=True):
 
 def refs():
     return [{"id": str(i), "conversation": str(i), "prompt": [i], "teacher": [i, 9],
-             "y": [i], "tools": TOOLS if i == 3 else [], "tool_step": i == 3}
+             "y": [i], "sampled_now": True, "tools": TOOLS if i == 3 else [], "tool_step": i == 3}
             for i in range(4)]
 
 
@@ -70,3 +71,31 @@ def test_torch_decodes_cached_samples_like_its_sampling_path():
 
     backend = SimpleNamespace(tokenizer=SimpleNamespace(decode=decode))
     assert TorchBackend.sample_text(backend, [7, 8]) == "visible answer"
+
+
+def test_old_or_unmarked_reference_answers_do_not_replace_current_health(config):
+    for marker in (False, None):
+        base = model(config)
+        old_refs = refs()
+        for ref in old_refs:
+            if marker is None:
+                ref.pop("sampled_now")
+            else:
+                ref["sampled_now"] = marker
+        evaluate(base, base, old_refs, refs()[:1], identical=True)
+        assert base.calls == [([i], 7613) for i in range(4)]
+
+
+def test_references_mark_only_answers_sampled_in_this_check(config, tmp_path, monkeypatch):
+    monkeypatch.setattr("songe.sleep.evaluate.paired_prompts",
+                        lambda tokenizer, step, config, **kw: ([int(step["id"])], [9]))
+    base = model(config)
+    steps = [{"id": str(i), "conversation": str(i), "split": "heldout"} for i in range(4)]
+    cache = ReferenceCache(tmp_path, "base-fingerprint")
+    fresh = references(base, steps, cache=cache)
+    assert all(ref["sampled_now"] for ref in fresh)
+    assert len(base.calls) == 4
+    cached = references(base, steps, cache=cache)
+    assert not any(ref["sampled_now"] for ref in cached)
+    assert len(base.calls) == 4
+    assert [ref["y"] for ref in fresh] == [ref["y"] for ref in cached]
