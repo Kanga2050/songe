@@ -80,8 +80,11 @@ provider at an `https://` URL); your agent's own requests never go there.
 Turning it on needs you to accept what is sent, and a test: the model must
 answer two clear judge questions correctly. Everything sent is redacted
 first: keys, tokens and private keys are removed, the values of secret
-`KEY=VALUE` lines are removed, and your home folder becomes `~`
-(`cloud/redact.py`). Every call is logged with its purpose, size, preview
+`KEY=VALUE` lines are removed, email addresses, phone numbers and IP
+addresses become `[EMAIL]`, `[PHONE]` and `[IP]`, and your home folder becomes
+`~` (`cloud/redact.py`). Nothing else is anonymised: the check's moments are
+excerpts of your real conversations, so their code, file contents and names
+are sent as they are. Every call is logged with its purpose, size, preview
 and cost; a call that would pass the nightly budget (default $1) is not
 sent. When a provider reports no cost (a custom endpoint), Songe counts the
 model's list price, or for a model it doesn't know a cautious estimate, and

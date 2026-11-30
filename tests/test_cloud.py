@@ -159,6 +159,32 @@ def test_ordinary_code_is_left_alone(text):
     assert redact(text) == text
 
 
+@pytest.mark.parametrize("text,gone,mark", [
+    ("mail me at ann.lee+work@sous-labs.co.uk please", "ann.lee+work@sous-labs.co.uk", "[EMAIL]"),
+    ('git config user.email "frank@example.com"', "frank@example.com", "[EMAIL]"),
+    ("call +1 415-555-0132 tomorrow", "415-555-0132", "[PHONE]"),
+    ("office: (020) 7946 0958", "7946 0958", "[PHONE]"),
+    ("ssh deploy@10.0.12.7 -p 22", "10.0.12.7", "[IP]"),
+    ("server at 203.0.113.42:8080", "203.0.113.42", "[IP]"),
+])
+def test_contact_details_and_addresses_are_redacted(text, gone, mark):
+    out = redact(text)
+    assert gone not in out and mark in out
+
+
+@pytest.mark.parametrize("text", [
+    "released 2026-11-30, version 1.2.3",
+    "serve on 127.0.0.1:8000 or 0.0.0.0",
+    "@app.route('/users') and npm i @types/node",
+    "for i in range(1, 100): total += 365",
+    "commit 1a2b3c4 fixed 3 tests in 12.5 s",
+    "board:\n2048 1024 512 256\n4 8 16 32",
+    "sizes 1024 2048 4096 8192 tokens",
+])
+def test_ordinary_numbers_and_decorators_stay(text):
+    assert redact(text) == text
+
+
 def test_url_credentials():
     out = redact("postgres://admin:pa55word@db.internal:5432/app")
     assert "pa55word" not in out and "db.internal:5432/app" in out

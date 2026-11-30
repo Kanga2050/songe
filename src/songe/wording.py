@@ -931,7 +931,7 @@ def flow_line(stage, text):
 
 # Learn with a cloud model (songe.cloud). Raise the version when the
 # substance changes: everyone who turned it on accepts the new text again.
-CLOUD_DISCLAIMER_VERSION = 2  # 2: practice scenes are sent too (practice/sfd)
+CLOUD_DISCLAIMER_VERSION = 2  # 2: practice scenes are sent too (practice/sfd); the judge's real excerpts named
 CLOUD_DISCLAIMER_TITLE = "Learn with a cloud model"
 
 
@@ -953,8 +953,10 @@ def cloud_disclaimer(terms_url=""):
         "It also sends practice scenes: made-up situations built from your agent's"
         " system prompt, its tools and the lesson, to get a reference answer that your"
         " own model rewrites in its own words and learns from. Nothing else changes.",
-        "Before anything is sent, keys, tokens and passwords are removed and your home"
-        " folder is shown as ~. Code and file contents in those moments are sent.",
+        "These moments are excerpts of your real conversations: the code, file"
+        " contents and names in them are sent as they are. Before anything is sent,"
+        " keys, tokens and passwords are removed, email addresses, phone numbers and"
+        " IP addresses are replaced, and your home folder is shown as ~.",
         "Spending stops at a nightly budget you set. Every call is listed in the"
         " Dream's record.",
         terms + " Some providers restrict using their outputs to train other models;"
