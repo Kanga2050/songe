@@ -725,7 +725,8 @@ def deep_lessons(store):
 def waiting_of(deep):
     """The Now line's "N waiting for a Deep Dream": the lessons the panel would
     train (not off), labelled as there."""
-    on = [lesson for lesson in deep["lessons"] if not lesson["off"] and not lesson.get("forgotten")]
+    on = [lesson for lesson in deep["lessons"]
+          if not lesson["off"] and not lesson.get("forgotten") and not lesson.get("already")]
     return {"total": len(on), "lessons": [{"id": lesson["id"], "text": lesson["label"], "count": lesson["corrections"]}
                                          for lesson in on]}
 

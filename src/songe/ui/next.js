@@ -396,14 +396,15 @@ function sourcesView(l, text) {
 // stays off for later Dreams) and its wording to edit.
 function deepLessonItem(model, l, pick) {
   if (editing === l.id) return lessonEditor(model, l);
-  const box = pick ? el('input', {type: 'checkbox', 'aria-label': l.label, checked: l.off ? null : ''}) : null;
+  // An imported lesson this model already follows is not trained: no box.
+  const box = pick && !l.already ? el('input', {type: 'checkbox', 'aria-label': l.label, checked: l.off ? null : ''}) : null;
   if (box) box.addEventListener('change', () => control('lesson_off', {model, id: l.id, off: !box.checked}));
   // The whole lesson, clamped to three lines (all of it in the editor), its
   // evidence a muted line under it; the checkbox and Edit at the sides.
-  return el('li', {class: `lesson-row${l.off ? ' off' : ''}`}, box,
+  return el('li', {class: `lesson-row${l.off || l.already ? ' off' : ''}${l.already ? ' already' : ''}`}, box,
     el('div', {class: 'lesson-main'},
       el('span', {class: 'lesson-text', title: l.text}, l.text),
-      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}${l.forgotten ? ` · ${W.lesson_forgotten}` : ''}`)),
+      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}${l.forgotten ? ` · ${W.lesson_forgotten}` : ''}${l.already ? ` · ${W.lesson_already}` : ''}`)),
     pick ? el('button', {type: 'button', class: 'outline-small lesson-edit-link', onclick: () => startEditing(l)}, W.lesson_edit) : null);
 }
 

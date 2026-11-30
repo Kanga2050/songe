@@ -237,3 +237,103 @@ def dismiss(store):
     ids = {s["id"] for _, found in importable(store) for group, _ in found for s in group}
     store.set(DISMISSED, sorted(set(store.get(DISMISSED) or []) | ids))
     return len(ids)
+
+
+# ---- Already does this: the imported lessons the new model already follows ----
+
+CHECKS = "imported_checks"  # per learner: {lesson id: {verdict, scenes, already, at, signals}}
+CHECK_SCENES = 3  # scenes asked per lesson
+
+
+def scene_verdict(kept, why):
+    """One imported scene asked again of this model (practice.checks.changes):
+    "needed" when its note still changes what the model does towards the
+    lesson; "already" when the model's answer without the note is the same,
+    or the judge finds it follows the lesson as well (never preferring the
+    answer with the note); "unknown" otherwise (not at the step, nothing
+    shown, the judge torn or finding neither)."""
+    if kept:
+        return "needed"
+    picks = why.get("changes")
+    if picks == "same":
+        return "already"
+    if isinstance(picks, list) and "after" not in picks and any(p in ("before", "both") for p in picks):
+        return "already"
+    return "unknown"
+
+
+def lesson_verdict(verdicts):
+    """A lesson is "already" done only when every scene asked says so; any
+    scene where the note helps makes it "needed"; else "unknown" (trained,
+    as any lesson is: the check only spares work it is sure of)."""
+    if "needed" in verdicts:
+        return "needed"
+    if verdicts and all(v == "already" for v in verdicts):
+        return "already"
+    return "unknown"
+
+
+def checks(store):
+    return dict(store.get(CHECKS) or {})
+
+
+def already_known(store):
+    """Signal ids of the imported lessons this model already follows. A
+    lesson is left out of practice and training only while all its signals
+    are here: a correction of this model's own on it joins the lesson and
+    brings it back (the model did make that mistake)."""
+    return {i for c in checks(store).values() if c.get("verdict") == "already" for i in c.get("signals", [])}
+
+
+def to_check(store):
+    """[(cluster, [scene rows])]: imported lessons, on, not checked yet, with
+    scenes from the model they came from (only imported scenes: scenes this
+    model writes itself are kept only where the note changes what it does,
+    practice.checks.changes, which is this check already)."""
+    from .practice import store as practice
+
+    done = checks(store)
+    out = []
+    for group, off in lessons.grouped(store, practice.lesson_pool(store)):
+        if off or not all(s.get(FROM) for s in group) or group[0]["id"] in done:
+            continue
+        ids = [s["id"] for s in group]
+        with store.connect() as db:
+            rows = db.execute(
+                f"SELECT payload FROM practice WHERE model_id=? AND kept=1 AND signal_id IN ({','.join('?' * len(ids))})"
+                " ORDER BY id",
+                (store.model_id, *ids),
+            ).fetchall()
+        scenes = [r for r in (json.loads(p) for (p,) in rows) if r.get("messages") and r.get("teacher_note")]
+        if scenes:
+            out.append((group, scenes[:CHECK_SCENES]))
+    return out
+
+
+async def check_imported(store, reader, *, on_lesson=None):
+    """Ask this model each imported lesson's scenes again, without and with
+    the lesson's note, and keep the verdict per lesson (resumable: a lesson
+    is saved as soon as it is checked). Returns how many lessons were
+    checked."""
+    import asyncio
+
+    from .practice.checks import changes
+
+    n = 0
+    for group, scenes in await asyncio.to_thread(to_check, store):
+        by_id = {s["id"]: s for s in group}
+        verdicts = []
+        for row in scenes:
+            signal = by_id.get(row["signal_id"], group[0])
+            agent = bool((row.get("scene") or {}).get("right_steps"))
+            kept, why, _ = await changes(row, signal, reader, agent=agent)
+            verdicts.append(scene_verdict(kept, why))
+        verdict = lesson_verdict(verdicts)
+        saved = checks(store) | {group[0]["id"]: {
+            "verdict": verdict, "scenes": len(verdicts), "already": verdicts.count("already"),
+            "at": time.time(), "signals": [s["id"] for s in group]}}
+        await asyncio.to_thread(store.set, CHECKS, saved)
+        n += 1
+        if on_lesson:
+            on_lesson(n)
+    return n

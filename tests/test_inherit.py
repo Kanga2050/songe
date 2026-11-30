@@ -1,6 +1,8 @@
 """Import Previous Lessons: a model the user switches to can take the lessons
 of their other models, by the user's press in the Deep Dream panel."""
 
+import json
+
 import pytest
 
 from songe import inherit, lessons, quick
@@ -252,3 +254,118 @@ def test_off_or_removed_on_any_model_holds_for_a_lesson_on_several(config, store
     add_signal(newest, "t2", TABS, exchanges={"21": 21}, session="s21")
     other.set(quick.KEY, quick.state(other) | {"removed": [TABS]})
     assert inherit.offer(new) is None  # nothing else was left to offer
+
+
+# ---- Already does this ----
+
+MARK = "NOTE-MARK"
+
+
+def marked_scene(store, signal_id, n=1, kept=1):
+    row = {"id": f"{signal_id}#v{n}", "signal_id": signal_id, "messages": [{"role": "user", "content": f"task {signal_id}"}],
+           "tools": [], "teacher_note": f"{MARK} {signal_id}"}
+    with store.connect() as db:
+        db.execute("INSERT INTO practice VALUES (?,?,?,?,?,NULL,0)",
+                   (row["id"], store.model_id, signal_id, json.dumps(row), kept))
+
+
+class FakeReader:
+    """The new model: `answers` {signal id: (without note, with note)}; the
+    judge picks `picks` {signal id: "taught" | "plain" | "both" | "neither"}."""
+
+    def __init__(self, answers, picks=None):
+        self.answers, self.picks, self.asked = answers, picks or {}, []
+
+    def _signal(self, text):
+        return next(sid for sid in self.answers if f"task {sid}" in text)
+
+    async def reply(self, messages, **how):
+        text = json.dumps(messages)
+        sid = self._signal(text)
+        self.asked.append(sid)
+        plain, taught = self.answers[sid]
+        return {"content": taught if MARK in text else plain, "tool_calls": [], "finished": True, "reasoned": False}
+
+    async def ask(self, prompt, schema, name, max_tokens=None):
+        sid = self._signal(prompt)
+        plain, taught = self.answers[sid]
+        pick = self.picks.get(sid, "taught")
+        if pick in ("both", "neither"):
+            return {"follows": pick}
+        wanted = taught if pick == "taught" else plain
+        first = min((prompt.find(plain), plain), (prompt.find(taught), taught))[1]
+        return {"follows": "A" if wanted == first else "B"}
+
+
+def imported_with_scenes(store):
+    old, new = models(store)
+    learned(old)
+    add_signal(old, "u1", TABS, exchanges={"8": 8}, session="s8")
+    for sid in ("c1", "r1", "u1"):
+        marked_scene(old, sid)
+    inherit.import_lessons(new)
+    return old, new
+
+
+def test_scene_and_lesson_verdicts():
+    assert inherit.scene_verdict(True, {"changes": ["after", "after"]}) == "needed"
+    assert inherit.scene_verdict(False, {"changes": "same"}) == "already"
+    assert inherit.scene_verdict(False, {"changes": ["before", "both"]}) == "already"
+    assert inherit.scene_verdict(False, {"changes": ["after", "before"]}) == "unknown"
+    assert inherit.scene_verdict(False, {"changes": ["neither", "neither"]}) == "unknown"
+    assert inherit.scene_verdict(False, {"changes": "not both at the step"}) == "unknown"
+    assert inherit.lesson_verdict(["already", "already"]) == "already"
+    assert inherit.lesson_verdict(["already", "needed"]) == "needed"
+    assert inherit.lesson_verdict(["already", "unknown"]) == "unknown"
+    assert inherit.lesson_verdict([]) == "unknown"
+
+
+async def test_an_imported_lesson_the_model_already_follows_is_not_trained(config, store):
+    old, new = imported_with_scenes(store)
+    reader = FakeReader({
+        "c1": ("feat: add parser", "feat: add parser"),        # the same with the note: already
+        "r1": ("A 200-line README", "A 25-line README"),       # the note helps: needed
+        "u1": ("def f():\n\treturn 1", "def f():\n    return 1"),  # the judge is torn: unknown
+    }, picks={"u1": "neither"})
+    assert await inherit.check_imported(new, reader) == 3
+    verdicts = {k: v["verdict"] for k, v in inherit.checks(new).items()}
+    # A lesson is named by its signal with scenes (c1 of c1, c2).
+    assert verdicts == {"c1": "already", "r1": "needed", "u1": "unknown"}
+    assert inherit.already_known(new) == {"c1", "c2"}
+    # Not practised, its scenes not trained, no new scenes written for it.
+    assert "c1" not in {s["id"] for s in practice.lesson_signals(new)}
+    trained = {s["signal_id"] for s in pool.practice_steps(new, "train") + pool.practice_steps(new, "held_out")}
+    assert trained == {"r1", "u1"}
+    assert all(s["id"] not in ("c1", "c2") for s, _ in practice.wanted(new, 3))
+    panel = lessons.deep_lessons(new)
+    commits = next(lesson for lesson in panel["lessons"] if lesson["text"] == COMMITS)
+    assert commits["already"] is True and panel["on"] == 2
+    # Checked once: asked again, nothing is asked of the model.
+    reader.asked.clear()
+    assert await inherit.check_imported(new, reader) == 0 and reader.asked == []
+    # The old model trains it as before.
+    assert "c1" in {s["id"] for s in practice.lesson_signals(old)}
+
+
+async def test_this_models_own_correction_brings_the_lesson_back(config, store):
+    old, new = imported_with_scenes(store)
+    reader = FakeReader({sid: ("same", "same") for sid in ("c1", "r1", "u1")})
+    await inherit.check_imported(new, reader)
+    assert inherit.already_known(new) >= {"c1", "c2", "r1", "u1"}
+    assert practice.lesson_signals(new) == []
+    add_signal(new, "own", COMMITS, exchanges={"10": 10}, session="s10")
+    assert {"c1", "c2", "own"} <= {s["id"] for s in practice.lesson_signals(new)}
+    assert next(lesson for lesson in lessons.deep_lessons(new)["lessons"] if lesson["text"] == COMMITS)["already"] is False
+
+
+async def test_only_imported_scenes_on_lessons_are_checked(config, store):
+    old, new = models(store)
+    learned(old)
+    marked_scene(old, "c1", kept=0)  # dropped there: nothing to ask
+    marked_scene(old, "r1")
+    lessons.set_off(old, "r1", True)  # off: not trained, so not asked
+    inherit.import_lessons(new)
+    add_signal(new, "mine", TABS, exchanges={"9": 9}, session="s9")
+    marked_scene(new, "mine")  # this model's own scene: kept by its own check
+    reader = FakeReader({"c1": ("a", "b"), "r1": ("a", "b"), "mine": ("a", "b")})
+    assert await inherit.check_imported(new, reader) == 0 and reader.asked == []

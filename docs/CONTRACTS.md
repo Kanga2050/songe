@@ -271,9 +271,20 @@ or by auto-dream:
   conversation (`inherit.KEPT_FIELDS`, marked `forgotten`) and turned off;
   their scenes go. The panel lists them (`forgotten`), on or off, never
   counted in `on`: without their conversations they cannot be practised.
+  Already does this (`inherit.check_imported`, before practice is written,
+  in idle time or a pressed Deep Dream): each imported lesson that is on
+  and has scenes from its model has up to 3 of them asked again of this
+  model, without and with the note (`practice.checks.changes`). A scene
+  says "already" when the answer is the same or the judge never prefers
+  the one with the note and finds this one follows; "needed" when the note
+  helps; else "unknown". Every scene "already": the lesson is not
+  practised or trained while it has only imported signals (a correction of
+  this model's own brings it back); otherwise it is trained. Verdicts per
+  learner key `imported_checks`; the panel marks the lesson `already` and
+  leaves it out of `on`.
 - The cycle section carries `lessons` ([{id, text, count, added_at, edited}]),
   `deep_lessons` ({lessons: [{id, text, label, corrections, conversations,
-  off, edited, scenes, sources, from, forgotten}], on, unread, importable}: `from` the
+  off, edited, scenes, sources, from, forgotten, already}], on, unread, importable}: `from` the
   model an imported lesson came from, else null; what a Deep Dream would practise
   and train, off ones included and marked; `unread` conversations not read
   yet; `sources` where a lesson comes from, newest first, at most 6:

@@ -181,17 +181,19 @@ def deep_lessons(store):
     """What a Deep Dream would practise and train, for the Dream panel and the
     lesson list, off ones included and marked, the user's wording applied.
     {"lessons": [{id, text, label, corrections, conversations, off, edited,
-    scenes, sources, from}], "on": n, "unread": conversations not read yet,
+    scenes, sources, from, already}], "on": n, "unread": conversations not
+    read yet,
     "importable": inherit.offer}."""
     have = kept_scenes(store)
-    lessons = [entry(store, group, off, have) for group, off in lesson_groups(store, have)]
-    lessons.sort(key=lambda lesson: (lesson["off"] or lesson["forgotten"], -lesson["corrections"]))
-    unread = len(reading.pending(store))
     from . import inherit
 
-    return {"lessons": lessons, "on": sum(1 for lesson in lessons if not lesson["off"] and not lesson["forgotten"]),
-            "unread": unread,
-            "importable": inherit.offer(store)}
+    known = inherit.already_known(store)
+    lessons = [entry(store, group, off, have) | {"already": all(s["id"] in known for s in group)}
+               for group, off in lesson_groups(store, have)]
+    lessons.sort(key=lambda lesson: (lesson["off"] or lesson["forgotten"], lesson["already"], -lesson["corrections"]))
+    unread = len(reading.pending(store))
+    on = [lesson for lesson in lessons if not (lesson["off"] or lesson["forgotten"] or lesson["already"])]
+    return {"lessons": lessons, "on": len(on), "unread": unread, "importable": inherit.offer(store)}
 
 
 def kept_scenes(store):
