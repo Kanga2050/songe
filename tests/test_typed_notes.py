@@ -1,8 +1,10 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from songe import notes, quick
+from songe.backends import Interrupted
 from songe.proxy import LessonPins
 
 
@@ -104,3 +106,56 @@ async def test_untyped_or_unmatched_or_failed_routing_does_not_reach_prompt():
 def test_presentation_wording_preserves_information():
     text = quick.block([{"kind": "style", "scope": "email summaries", "text": "Use three lines."}])
     assert "email summaries" in text and "Preserve all information" in text
+
+
+def test_backend_uses_the_serving_scope_question_and_rejects_unreadable_answers(monkeypatch):
+    from songe.sleep import prompts
+
+    prompts_seen = []
+    def render(tokenizer, messages, tools, **kwargs):
+        prompts_seen.append(messages[0]["content"])
+        return [1, 2, 3]
+    monkeypatch.setattr(prompts, "render", render)
+    replies = iter(['{"applies": [1]}', 'not JSON'])
+    backend = SimpleNamespace(tokenizer=None, config=SimpleNamespace(max_sequence=8192),
+                              sample=lambda *args, **kwargs: ([], next(replies), {}))
+    lesson = {"kind": "style", "scope": "email summaries", "text": "Use three lines."}
+    messages = [{"role": "user", "content": "Summarize this email: ..."}]
+    assert notes.select_backend([lesson], messages, backend) == [lesson]
+    assert prompts_seen[0] == notes.selection_question([lesson], messages)[1]
+    assert notes.select_backend([lesson], messages, backend) == []
+    backend.config.max_sequence = 100
+    assert notes.select_backend([lesson], messages, backend) == []
+
+
+def test_adoption_check_filters_before_inserting_notes(monkeypatch):
+    from songe.sleep import judged, prompts
+
+    monkeypatch.setattr(prompts, "render", lambda *args, **kwargs: [1, 2, 3])
+    captured = []
+    def pair(tokenizer, step, config):
+        captured.append(step["context"])
+        return [4], []
+    monkeypatch.setattr(judged, "paired_prompts", pair)
+    monkeypatch.setattr(judged, "answer", lambda text, *args: {"text": text})
+    replies = iter(['{"applies": []}', 'Obrigado means thank you.'])
+    backend = SimpleNamespace(tokenizer=None, config=SimpleNamespace(max_sequence=8192),
+                              sample=lambda *args, **kwargs: ([], next(replies), {}))
+    messages = [{"role": "user", "content": "What does obrigado mean?"}]
+    lesson = {"kind": "procedure", "scope": "answers from supplied notes", "text": "Acknowledge missing source facts."}
+    response = judged.write(backend, {"context": messages}, notes=[lesson])
+    assert captured == [messages]
+    assert response["text"] == 'Obrigado means thank you.'
+
+
+@pytest.mark.parametrize("error", [MemoryError, Interrupted])
+def test_backend_scope_check_preserves_stop_signals(monkeypatch, error):
+    from songe.sleep import prompts
+
+    monkeypatch.setattr(prompts, "render", lambda *args, **kwargs: [1])
+    def stop(*args, **kwargs):
+        raise error("stop")
+    backend = SimpleNamespace(tokenizer=None, config=SimpleNamespace(max_sequence=8192), sample=stop)
+    lesson = {"kind": "style", "scope": "email summaries", "text": "Use three lines."}
+    with pytest.raises(error):
+        notes.select_backend([lesson], [{"role": "user", "content": "Summarize this email."}], backend)

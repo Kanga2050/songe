@@ -200,27 +200,62 @@ Current request context (JSON):
 Return {{"applies": [numbers]}}. Empty when none apply. JSON only."""
 
 
-async def select(lessons, messages, reader, tools=()):
-    """Filter before prompt insertion, every turn; never trust untyped notes."""
+def selection_question(lessons, messages, tools=()):
+    """The same applicability question for serving and an in-process check."""
     typed = [lesson for lesson in lessons if lesson.get("kind") in KINDS and lesson.get("scope")]
-    if not typed or reader is None:
-        return []
+    if not typed:
+        return [], None
     # Keep the current request whole. Refuse routing oversized context rather
     # than truncating a qualifier that changes applicability.
     latest = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
     if latest < 0:
-        return []
+        return [], None
     system = [m for m in messages if m.get("role") in {"system", "developer"}]
     context = {"system": system, "recent": messages[max(0, latest - 2):],
                "tools": [(t.get("function") or {}).get("name") for t in tools or ()]}
     context = json.dumps(context, ensure_ascii=False)
     if len(context) > 24000:
-        return []
+        return [], None
     scopes = "\n".join(f"{i}. {lesson['scope']}" for i, lesson in enumerate(typed, 1))
-    try:
-        answer = await reader.ask(MATCH.format(scopes=scopes, context=context), MATCH_SCHEMA, "note_scope", max_tokens=180)
-    except Exception:
-        return []
+    return typed, MATCH.format(scopes=scopes, context=context)
+
+
+def selected(typed, answer):
     applies = answer.get("applies") if isinstance(answer, dict) and "error" not in answer else None
     numbers = {n for n in applies if type(n) is int and 1 <= n <= len(typed)} if isinstance(applies, list) else set()
     return [lesson for i, lesson in enumerate(typed, 1) if i in numbers]
+
+
+async def select(lessons, messages, reader, tools=()):
+    """Filter before prompt insertion, every turn; never trust untyped notes."""
+    typed, prompt = selection_question(lessons, messages, tools)
+    if prompt is None or reader is None:
+        return []
+    try:
+        answer = await reader.ask(prompt, MATCH_SCHEMA, "note_scope", max_tokens=180)
+    except Exception:
+        return []
+    return selected(typed, answer)
+
+
+def select_backend(lessons, messages, backend, tools=()):
+    """Adoption checks already own a backend; never load/query a server here."""
+    from .backends import Interrupted
+    from .memory import MemoryPressure
+    from .reading.client import parse
+    from .sleep.prompts import render
+
+    typed, prompt = selection_question(lessons, messages, tools)
+    if prompt is None:
+        return []
+    try:
+        ids = render(backend.tokenizer, [{"role": "user", "content": prompt}], None, enable_thinking=False)
+        if len(ids) + 180 > backend.config.max_sequence:
+            return []
+        _, text, _ = backend.sample(ids, deterministic=True, max_tokens=180)
+        answer = parse(text)
+    except (Interrupted, MemoryError, MemoryPressure):
+        raise
+    except Exception:
+        return []
+    return selected(typed, answer)

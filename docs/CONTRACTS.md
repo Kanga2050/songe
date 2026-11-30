@@ -122,6 +122,10 @@ or by auto-dream:
   block ends with a line of its own (`quick.EXCEPTIONS`): the request at hand
   wins over a lesson when it asks for an exception, this time only, and every
   other request follows the lessons.
+- Adoption checks keep structured note snapshots too. Before each checked
+  answer, the already-loaded backend answers the same scope question as live
+  serving, with thinking off and 180 output tokens. Unreadable or oversized
+  selections omit notes. No second model or server is loaded for this check.
 - Quick Dream before/after: every new preference (stated rule or not; up to
   6 tried) is replayed at the moment it came from (the logged request at the
   step its signal points to; for a stated rule, the tool call before it that
