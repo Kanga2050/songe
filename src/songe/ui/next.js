@@ -1145,7 +1145,8 @@ function renderCloud(c) {
     onclick: () => c.enabled ? cloudOff() : cloudOn()},
     el('span', {class: 'track', 'aria-hidden': 'true'}, el('span', {class: 'knob'})), C.row);
   const tonight = c.tonight || {};
-  const spent = tonight.cost_known === false ? C.cost_unknown : money(tonight.usd || 0);
+  const spent = tonight.cost_known === false ? C.cost_unknown
+    : tonight.estimated ? fill(C.cost_estimated, {spent: money(tonight.usd || 0)}) : money(tonight.usd || 0);
   box.replaceChildren(...[
     toggle,
     el('p', {class: 'cloud-links'},
@@ -1258,16 +1259,18 @@ async function cloudSetup(enabling, details = null) {
     field(C.provider, provider), custom, pickField, typedField,
     el('div', {class: 'cloud-field'}, el('span', {class: 'label'}, C.key), keyNow, key),
     field(C.budget, budget),
-    s.cost_known === false && s.provider === 'custom' ? el('p', {class: 'muted cloud-note'}, C.best_effort) : null,
+    s.cost_basis === 'list' || s.cost_basis === 'estimate'
+      ? el('p', {class: 'muted cloud-note'}, s.cost_basis === 'list' ? C.budget_list : C.budget_estimate) : null,
     resultLine,
     el('div', {class: 'cloud-actions'},
       el('button', {type: 'button', class: 'text-action', onclick: () => dialog.close()}, C.cancel), test, primary),
     el('section', {class: 'cloud-calls'},
       el('p', {class: 'label'}, night ? fill(C.calls_title, {night: night.night}) : C.calls_none),
-      night ? el('p', {class: 'muted'}, fill(C.calls_total, {calls: night.calls, spent: night.cost_known ? money(night.usd) : C.cost_unknown})) : null,
+      night ? el('p', {class: 'muted'}, fill(C.calls_total, {calls: night.calls, spent: !night.cost_known ? C.cost_unknown
+        : night.estimated ? fill(C.cost_estimated, {spent: money(night.usd)}) : money(night.usd)})) : null,
       calls.length ? el('ul', {}, calls.map(call => el('li', {},
         el('span', {}, `${new Date(call.at * 1000).toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'})} · ${call.purpose} · ${call.model}`),
-        el('span', {class: 'muted'}, ` · ${plural(call.sent_chars, 'chars')} · ${call.sent ? money(call.cost_usd) : C.not_sent}${call.ok ? '' : ` · ${call.error || C.failed}`}`),
+        el('span', {class: 'muted'}, ` · ${plural(call.sent_chars, 'chars')} · ${call.sent ? (['list', 'estimate'].includes(call.cost_source) ? '≈ ' : '') + money(call.cost_usd) : C.not_sent}${call.ok ? '' : ` · ${call.error || C.failed}`}`),
         call.preview ? el('span', {class: 'cloud-preview'}, call.preview) : null))) : null));
 }
 

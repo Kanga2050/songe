@@ -185,7 +185,8 @@ def show(store):
             rows.append(("Base URL", data["base_url"]))
     rows.append(("Key", f"{key['tail']} · {key['source']}" if key["set"] else "not set"))
     rows.append(("Budget", f"{money(data['budget_usd'])} a night"))
-    spent = money(tonight["usd"]) if tonight["cost_known"] else "cost unknown (budget best effort)"
+    spent = (("≈ " + money(tonight["usd"]) + " (estimated)") if tonight.get("estimated") else money(tonight["usd"])
+             ) if tonight["cost_known"] else "cost unknown"
     rows.append(("Tonight", f"{tonight['calls']} calls · {spent}"))
     if settings.context_window:
         rows.append(("Context", context_size(settings.context_window)))
@@ -203,6 +204,8 @@ def show(store):
             when = time.strftime("%H:%M", time.localtime(call["at"]))
             state = "ok" if call["ok"] else (call["error"] or "failed")
             cost = money(call["cost_usd"]) if call["sent"] else "not sent"
+            if call["sent"] and call["cost_source"] in ("list", "estimate"):
+                cost = "≈ " + cost
             console().print(
                 Text(f"  {when}  {call['purpose']:<8} {call['model']}  {call['sent_chars']} chars  {cost}  {state}")
             )

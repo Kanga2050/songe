@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from songe import cloud
-from songe.cloud import client, keys, ledger
+from songe.cloud import catalog, client, keys, ledger
 from songe.cloud.redact import MARK, redact, redact_value
 from songe.wording import CLOUD_DISCLAIMER_VERSION
 
@@ -366,12 +366,13 @@ def test_custom_endpoint(store, monkeypatch):
         store, provider="custom", base_url="https://llm.example.com/v1/", model="custom-model"
     )
     assert settings.base_url == "https://llm.example.com/v1"
-    assert found.message == "works · 33k context · cost not reported · the budget is best effort"
+    assert found.message == "works · 33k context · cost not reported · the budget counts a cautious estimate"
     assert str(fake.chats[0].url) == "https://llm.example.com/v1/chat/completions"
     # A custom endpoint's model list may need the key; OpenRouter's header is not sent.
     assert fake.requests[0].headers["authorization"] == f"Bearer {KEY}"
     assert "x-title" not in fake.chats[0].headers
     assert cloud.summary(store)["cost_known"] is False
+    assert cloud.summary(store)["cost_basis"] == "estimate"
 
 
 def test_turning_off_stops_calls_at_once(store, provider):
@@ -444,15 +445,56 @@ def test_spent_budget_makes_it_unavailable(store, provider):
     assert cloud.load(store).enabled  # still on: tomorrow night it runs again
 
 
-def test_unknown_cost_is_best_effort(store, monkeypatch):
+def test_an_endpoint_without_prices_still_stops_at_the_budget(store, monkeypatch):
+    """A custom endpoint that reports no cost (OpenAI's own API): the budget
+    counts the model's list price, or a cautious estimate for a model Songe
+    doesn't know, and still binds."""
     fake = Provider(cost=None)
     monkeypatch.setattr(client, "TRANSPORT", httpx.MockTransport(fake))
     turn_on(store, provider="custom", base_url="https://llm.example.com/v1",
             model="custom-model", budget_usd=0.01)
-    for _ in range(3):
-        cloud.complete(store, [{"role": "user", "content": "x"}], purpose="note")
-    assert cloud.remaining(store) is None
-    assert ledger.spent(store)["cost_known"] is False
+    cost = 120 * 1e-5 + 8 * 5e-5  # the probe's usage at the estimate
+    reply = cloud.complete(store, [{"role": "user", "content": "x"}], purpose="note", max_tokens=10)
+    assert reply.cost_source == "estimate" and reply.cost_usd == pytest.approx(cost)
+    assert ledger.spent(store)["estimated"] is True and ledger.spent(store)["cost_known"] is True
+    assert cloud.remaining(store) == pytest.approx(0.01 - 3 * cost)
+    sent = len(fake.chats)
+    with pytest.raises(cloud.Unavailable, match="budget"):
+        for _ in range(20):
+            cloud.complete(store, [{"role": "user", "content": "x"}], purpose="note", max_tokens=10)
+    assert len(fake.chats) - sent < 20
+    # Refused before sending once a call could pass what is left.
+    assert ledger.calls(store)[-1]["sent"] is False and ledger.spent(store)["usd"] <= 0.01 + cost
+
+
+def test_a_listed_model_is_counted_at_its_list_price(store, monkeypatch):
+    fake = Provider(cost=None, models=False)  # no prices in its model list
+    monkeypatch.setattr(client, "TRANSPORT", httpx.MockTransport(fake))
+    turn_on(store, provider="custom", base_url="https://api.openai.com/v1", model="gpt-6.2-sol")
+    assert cloud.summary(store)["cost_basis"] == "list"
+    reply = cloud.complete(store, [{"role": "user", "content": "x"}], purpose="sfd")
+    assert reply.cost_source == "list" and reply.cost_usd == pytest.approx(120 * 2e-6 + 8 * 1e-5)
+    assert catalog.list_price("openai/gpt-6.2-astra") == {"prompt": 8e-6, "completion": 4e-5}
+    assert catalog.list_price("someone/new-model") == {}
+
+
+def test_a_call_with_no_usage_counts_its_most(store, monkeypatch):
+    fake = Provider(cost=None, usage=False)
+    monkeypatch.setattr(client, "TRANSPORT", httpx.MockTransport(fake))
+    turn_on(store, provider="custom", base_url="https://llm.example.com/v1", model="custom-model")
+    reply = cloud.complete(store, [{"role": "user", "content": "x"}], purpose="note", max_tokens=100)
+    assert reply.cost_source == "estimate" and reply.cost_usd >= 100 * 5e-5
+
+
+def test_older_unpriced_calls_still_count(store, monkeypatch):
+    fake = Provider(cost=None)
+    monkeypatch.setattr(client, "TRANSPORT", httpx.MockTransport(fake))
+    turn_on(store, provider="custom", base_url="https://llm.example.com/v1", model="custom-model",
+            budget_usd=0.01)
+    before = cloud.remaining(store)
+    ledger.record(store, purpose="note", provider="x", model="m", dream=None, sent_chars=1, preview="",
+                  sent=1, ok=1, prompt_tokens=100, completion_tokens=10, cost_usd=None, cost_source="unknown")
+    assert cloud.remaining(store) == pytest.approx(before - (100 * 1e-5 + 10 * 5e-5))
 
 
 def test_refused_key_turns_it_off_with_the_reason(store, provider, monkeypatch):

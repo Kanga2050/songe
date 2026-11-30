@@ -96,10 +96,15 @@ def calls(store, *, night=None, dream=None, since=None, until=None, limit=200):
 
 def spent(store, night=None) -> dict:
     """The night's calls and cost. cost_known is False when some sent call's
-    cost is unknown (a custom endpoint that reports none)."""
+    cost is unknown (rows from before every call was priced); estimated when
+    some cost is a list price or Songe's cautious estimate, not the provider's."""
     night = night or night_key()
     sent = [c for c in calls(store, night=night, limit=100000) if c["sent"]]
+    unknown = [c for c in sent if c["ok"] and c["cost_usd"] is None]
     return {
+        "estimated": any(c["cost_source"] in ("list", "estimate") for c in sent),
+        "unknown_tokens": {"prompt": sum(c["prompt_tokens"] or 0 for c in unknown),
+                           "completion": sum(c["completion_tokens"] or 0 for c in unknown)},
         "night": night,
         "calls": len(sent),
         "usd": round(sum(c["cost_usd"] or 0.0 for c in sent), 6),

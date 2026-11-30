@@ -987,6 +987,8 @@ def cloud_line(cloud):
         return None
     tonight = cloud.get("tonight") or {}
     spent = money(tonight.get("usd", 0.0)) if tonight.get("cost_known", True) else "cost unknown"
+    if tonight.get("estimated") and tonight.get("cost_known", True):
+        spent = "≈ " + spent
     return (
         f"Cloud learning on · {cloud.get('model')} via {cloud.get('provider_label')}"
         f" · {spent} of {money(cloud.get('budget_usd'))} tonight"

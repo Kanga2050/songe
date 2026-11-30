@@ -149,18 +149,20 @@ def counts(store):
             "SELECT kept, \"drop\", COUNT(*) FROM practice WHERE model_id=? GROUP BY kept, \"drop\"",
             (store.model_id,),
         ).fetchall()
-        # Kept scenes with a cloud model's reference in the teacher's note (practice/sfd).
+        # Kept scenes with a cloud model's reference in the teacher's note
+        # (practice/sfd), by version; a reference not added, by why.
         sfd = dict(db.execute(
-            "SELECT json_extract(payload,'$.sfd.version'), COUNT(*) FROM practice"
+            "SELECT COALESCE(json_extract(payload,'$.sfd.dropped'), json_extract(payload,'$.sfd.version')),"
+            " COUNT(*) FROM practice"
             " WHERE model_id=? AND kept=1 AND json_extract(payload,'$.sfd.version') IS NOT NULL"
-            " GROUP BY json_extract(payload,'$.sfd.version')",
+            " GROUP BY 1",
             (store.model_id,),
         ).fetchall())
     written = sum(n for _, _, n in rows)
     kept = sum(n for k, _, n in rows if k)
     dropped_by = {d: n for k, d, n in rows if not k and d}
     return {"written": written, "kept": kept, "dropped": written - kept, "dropped_by": dropped_by,
-            "sfd": sum(sfd.values()), "sfd_by": sfd}
+            "sfd": sum(n for k, n in sfd.items() if k in ("handoff", "rewrite")), "sfd_by": sfd}
 
 
 def save(store, row):

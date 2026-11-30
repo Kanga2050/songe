@@ -30,8 +30,10 @@ the teacher copy it (38 of 134), the rewrite did not (3).
 
 Any failure leaves the scene with its plain note; once the cloud is
 unavailable (budget spent, key refused) no more scenes in this practice ask.
-row["sfd"] = {"version": "handoff" | "rewrite", "kept_share" (handoff only),
-"text"}.
+A rewrite that is not the step the lesson is about (walk.is_the_step) is not
+added: the scene keeps its plain note. row["sfd"] = {"version": "handoff" |
+"rewrite", "kept_share" (handoff only), "text", "dropped" ("not at the step",
+when not added)}.
 """
 
 import asyncio
@@ -245,6 +247,7 @@ async def attach(store, reader, row, lesson, state):
     whether the scene got one."""
     from ..sleep.prompts import practice_messages
     from .frame import at_step
+    from .walk import is_the_step
 
     if not state.get("on"):
         return False
@@ -280,5 +283,12 @@ async def attach(store, reader, row, lesson, state):
     if not text:
         return False
     row["sfd"] = {"version": version, "text": text} | ({"kept_share": round(share, 3)} if share is not None else {})
+    intended = ((row.get("scene") or {}).get("right_steps") or [{}])[-1]
+    if not is_the_step(again, intended):
+        # A reference that looks around instead (a git status where the
+        # lesson is about the commit) pulls the teacher away from the step
+        # (live, Qwen3.8-27B: 1 rewrite in 3).
+        row["sfd"]["dropped"] = "not at the step"
+        return False
     row["teacher_note"] = row["teacher_note"] + REFERENCE.format(answer=text)
     return True

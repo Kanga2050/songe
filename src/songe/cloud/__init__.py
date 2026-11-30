@@ -171,24 +171,35 @@ def _money(usd):
     return money(usd)
 
 
+def prices(settings):
+    """(USD per token {prompt, completion}, where it comes from): the
+    provider's own prices ("pricing"), else the model's list price ("list",
+    catalog.LIST_PRICES), else a cautious estimate ("estimate"). Never
+    empty: with no prices at all the nightly budget never bound."""
+    if settings.pricing:
+        return settings.pricing, "pricing"
+    listed = catalog.list_price(settings.model)
+    if listed:
+        return listed, "list"
+    return dict(catalog.ESTIMATE), "estimate"
+
+
 def remaining(store, settings=None):
-    """USD left tonight, or None when spending can't be known (a custom
-    endpoint without prices: the budget is then best effort)."""
+    """USD left tonight. A call whose cost is unknown (a ledger row from
+    before every call was priced) counts at the cautious estimate."""
     settings = settings or load(store)
     tonight = ledger.spent(store)
-    if not tonight["cost_known"] and not settings.pricing:
-        return None
-    return settings.budget_usd - tonight["usd"]
+    unknown = tonight.get("unknown_tokens") or {}
+    extra = (unknown.get("prompt", 0) * catalog.ESTIMATE["prompt"]
+             + unknown.get("completion", 0) * catalog.ESTIMATE["completion"])
+    return settings.budget_usd - tonight["usd"] - extra
 
 
 def estimate(settings, sent_chars, max_tokens):
-    """Most a call could cost, before sending, or None without prices."""
-    if not settings.pricing:
-        return None
+    """Most a call could cost, before sending."""
+    pricing, _ = prices(settings)
     prompt = sent_chars / CHARS_PER_TOKEN
-    return prompt * settings.pricing.get("prompt", 0.0) + max_tokens * settings.pricing.get(
-        "completion", 0.0
-    )
+    return prompt * pricing.get("prompt", 0.0) + max_tokens * pricing.get("completion", 0.0)
 
 
 def _preview(messages):
@@ -216,8 +227,8 @@ def _send(store, settings, key, messages, *, purpose, max_tokens, temperature, d
     }
     if check_budget:
         left = remaining(store, settings)
-        cost = estimate(settings, sent_chars, max_tokens) or 0.0
-        if left is not None and cost > left:
+        cost = estimate(settings, sent_chars, max_tokens)
+        if cost > left:
             reason = (
                 f"tonight's budget of {_money(settings.budget_usd)} would be passed"
                 f" ({_money(max(left, 0.0))} left)"
@@ -234,12 +245,17 @@ def _send(store, settings, key, messages, *, purpose, max_tokens, temperature, d
             messages=safe,
             max_tokens=max_tokens,
             temperature=temperature,
-            pricing=settings.pricing,
+            pricing=prices(settings)[0],
         )
     except CloudError as exc:
         ledger.record(store, **row, sent=1, ok=0, error=exc.reason, cost_usd=0.0,
                       cost_source="provider")
         raise
+    if reply.cost_usd is None:
+        # No usage reported either: the most the call could have cost.
+        reply = replace(reply, cost_usd=estimate(settings, sent_chars, max_tokens), cost_source="estimate")
+    elif reply.cost_source == "pricing":
+        reply = replace(reply, cost_source=prices(settings)[1])
     ledger.record(
         store,
         **row,
@@ -343,8 +359,10 @@ def probe(store, settings: CloudSettings, key: str) -> ProbeResult:
             context, pricing, cost,
         )
     words = ["works", context_size(context)]
-    if not pricing and cost is None:
-        words.append("cost not reported · the budget is best effort")
+    if not pricing and settings.provider != "openrouter":
+        basis = prices(settings)[1]
+        words.append("cost not reported · the budget counts "
+                     + ("its list price" if basis == "list" else "a cautious estimate"))
     return ProbeResult(True, " · ".join(w for w in words if w), context, pricing, cost)
 
 
@@ -468,6 +486,9 @@ def summary(store) -> dict:
         "disclaimer_accepted": accepted(settings),
         "context_window": settings.context_window,
         "cost_known": bool(settings.pricing) or settings.provider == "openrouter",
+        # What the budget counts when the provider reports no cost.
+        "cost_basis": "provider" if settings.provider == "openrouter" and not settings.pricing
+        else prices(settings)[1],
         "last_test": settings.last_test,
         "off_reason": settings.off_reason,
         "tonight": tonight,

@@ -405,6 +405,9 @@
     "not_sent": "not sent",
     "cost_unknown": "cost unknown",
     "best_effort": "This endpoint reports no prices · the budget is best effort",
+    "budget_list": "This endpoint reports no prices · the budget counts the model's list price",
+    "budget_estimate": "This endpoint reports no prices · the budget counts a cautious estimate ($10 per million tokens sent, $50 per million back), so real spending is likely lower",
+    "cost_estimated": "≈ {spent} (estimated)",
     "signature_off": "Learning stays on this machine",
     "failed": "failed"
   },

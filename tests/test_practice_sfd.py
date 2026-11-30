@@ -171,3 +171,24 @@ def test_the_cloud_reply_s_json_is_found_even_with_braces_in_its_strings():
     assert sfd.parsed(reply) == {"say": "use {name}", "tool": "write", "arguments": {"content": "a } b {"}}
     assert sfd.parsed("{not json} then {\"say\": \"ok\"}") == {"say": "ok"}
     assert sfd.parsed("nothing") == {}
+
+
+def test_a_rewrite_that_looks_around_is_not_added(store, monkeypatch):
+    """The rewrite runs git status where the lesson is about the commit: the
+    teacher keeps its plain note, and the drop is counted."""
+    cloud_on(monkeypatch)
+
+    class LooksAround(Acting):
+        async def reply(self, messages, *, max_tokens, temperature=0, think=None, tools=None):
+            if "A draft of your next response" in str(messages[-1].get("content")):
+                self.replied.append((messages, tools))
+                return {"content": "", "tool_calls": [{"name": "shell", "arguments": json.dumps({"command": "git status"})}],
+                        "finished": True, "reasoned": False}
+            return await super().reply(messages, max_tokens=max_tokens, temperature=temperature, think=think, tools=tools)
+
+    (row,) = written(store, LooksAround())
+    assert row["drop"] is None
+    assert row["sfd"]["dropped"] == "not at the step" and "git status" in row["sfd"]["text"]
+    assert "stronger model" not in row["teacher_note"]
+    counts = practice.counts(store)
+    assert counts["sfd"] == 0 and counts["sfd_by"] == {"not at the step": 1}
