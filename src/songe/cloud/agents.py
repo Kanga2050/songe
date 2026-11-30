@@ -108,7 +108,7 @@ def install_dirs(provider: str) -> list[str]:
         dirs.append(str(nvm[-1]))
     if provider == "codex":
         dirs.append(os.path.expanduser("~/.codex/packages/standalone/current/bin"))
-    return dirs
+    return [os.path.normpath(d) for d in dirs]  # one kind of separator on Windows
 
 
 def _login_shell(command: str) -> str:
