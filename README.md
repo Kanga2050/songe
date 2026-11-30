@@ -28,7 +28,7 @@
 > Codex login) to help your local model learn overnight: it writes reference
 > answers for practice and judges whether a new version does what you asked.
 > Off by default; secrets are redacted and spending stops at a nightly budget.
-> Turn it on with `songe cloud on` or from the dashboard.
+> Turn it on with `songe distill on` or from the dashboard.
 
 Songe is a training engine for the model you already run locally. It sits
 between your agent and your model server as an OpenAI-compatible proxy and
