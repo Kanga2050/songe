@@ -150,7 +150,8 @@ async def walk(reader, scene, note, frame, messages, ws):
         answer = await reader.reply(
             practice_messages(context, note, tools=True), max_tokens=WALK_TOKENS, think=False, tools=tools
         )
-        actions.append({"content": answer.get("content") or "", "tool_calls": answer.get("tool_calls") or []})
+        actions.append({"content": answer.get("content") or "", "tool_calls": answer.get("tool_calls") or [],
+                        "finished": answer.get("finished", False), "reasoned": answer.get("reasoned", False)})
         if is_the_step(answer, intended):
             return contexts, actions, "reached"
         calls = answer.get("tool_calls") or []

@@ -61,6 +61,8 @@ class Config:
     # answer of the writer holds 24 new messages; asked for 48 it repeats
     # itself or runs out of room.
     practice_per_signal: int = 24
+    # Experimental: train along a checked, completed final teacher action.
+    practice_agent_answers: bool = False
     # A lesson whose scenes are mostly dropped gets more, practice_per_signal
     # at a time, until practice_kept are kept or practice_written_max are
     # written. Persona runs (Qwen3.8-27B, real mail, notes and roleplay

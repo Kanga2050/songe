@@ -246,7 +246,7 @@ def project_name(scene):
     return name[:40] or "project"
 
 
-async def write_one(store, reader, signal, variant, request, items, lessons, workdir):
+async def write_one(store, reader, signal, variant, request, items, lessons, workdir, agent_answers=False):
     # Stable across runs (str hash() is salted per process).
     topic = P.TOPICS[(int(signal["id"][:8], 16) + variant) % len(P.TOPICS)]
     # Every tool the agent has: a mail agent's scenes call its mail tools
@@ -288,7 +288,7 @@ async def write_one(store, reader, signal, variant, request, items, lessons, wor
             messages, problems, files, later = build_path(scene, frame)
             row.update(messages=messages, tools=frame["tools"], problems=problems, final_files=files,
                        **walked(later))
-    row["checks"], row["drop"], row["why"] = await check(row, signal, items, reader, lessons)
+    row["checks"], row["drop"], row["why"] = await check(row, signal, items, reader, lessons, agent_answers=agent_answers)
     return row
 
 
@@ -393,7 +393,7 @@ async def write_like(store, reader, signal, variant, request, items, lessons, te
     return row
 
 
-async def scene_row(store, reader, signal, v, request, items, lessons, workdir, text):
+async def scene_row(store, reader, signal, v, request, items, lessons, workdir, text, agent_answers=False):
     """One scene with its retries, as (row, None); (None, the last error)
     after the last retry; or (Stopped, None), returned and not raised so the
     scenes answered beside it are still saved. `text` is the new message of a
@@ -402,7 +402,7 @@ async def scene_row(store, reader, signal, v, request, items, lessons, workdir, 
         try:
             if text is not None:
                 return await write_like(store, reader, signal, v, request, items, lessons, text), None
-            return await write_one(store, reader, signal, v, request, items, lessons, workdir), None
+            return await write_one(store, reader, signal, v, request, items, lessons, workdir, agent_answers), None
         except Stopped as stop:
             return stop, None
         except Exception as exc:
@@ -423,7 +423,7 @@ def written_requests(store, signal_id, replacing=()):
     return [text for text, variant in rows if isinstance(text, str) and variant not in replacing]
 
 
-async def write(store, reader, per_signal, *, limit=None, kept=0, most=0, contrast=0, seconds=None):
+async def write(store, reader, per_signal, *, limit=None, kept=0, most=0, contrast=0, seconds=None, agent_answers=False):
     """Write missing scenes until done, the user returns or `seconds` pass.
     With kept, rounds go on while a lesson is short of kept scenes (wanted);
     then each lesson's contrast scenes. Returns how many scenes were written
@@ -444,7 +444,7 @@ async def write(store, reader, per_signal, *, limit=None, kept=0, most=0, contra
         )
         if not todo:
             break
-        n, stopped = await write_round(store, reader, todo[:limit] if limit else todo, lessons, deadline, cloud_state)
+        n, stopped = await write_round(store, reader, todo[:limit] if limit else todo, lessons, deadline, cloud_state, agent_answers)
         done += n
         if stopped:
             return done
@@ -459,7 +459,7 @@ def past(deadline):
     return deadline is not None and time.monotonic() > deadline
 
 
-async def write_round(store, reader, todo, lessons, deadline, cloud_state):
+async def write_round(store, reader, todo, lessons, deadline, cloud_state, agent_answers):
     """One round of scenes: (how many were written, stopped early)."""
     from ..reading.extract import workdir_of
     from . import sfd
@@ -508,6 +508,7 @@ async def write_round(store, reader, todo, lessons, deadline, cloud_state):
                     scene_row(
                         store, reader, signal, v, request, items, lessons, workdir,
                         (texts[variants.index(v)] if variants.index(v) < len(texts) else "") if plain else None,
+                        agent_answers,
                     )
                     for v in variants[start : start + AT_ONCE]
                 )

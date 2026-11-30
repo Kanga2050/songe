@@ -344,7 +344,7 @@ async def changes(row, signal, reader, *, agent=False):
     return "after" in picks and "before" not in picks, why, taught
 
 
-async def check(row, signal, items, reader, lessons, *, plain=False):
+async def check(row, signal, items, reader, lessons, *, plain=False, agent_answers=False):
     """The check results of one scene, its drop code (None when kept) and why.
     plain: a plain chat's scene (see the module docstring)."""
     scene, c = row["scene"], {}
@@ -368,6 +368,13 @@ async def check(row, signal, items, reader, lessons, *, plain=False):
     if (plain or agent) and all(c[k] for k in ORDER[:4]) and c["reached"] is not False:
         c["changes"], found, taught = await changes(row, signal, reader, agent=agent)
         why.update(found)
+        if agent and agent_answers and c["changes"]:
+            target = native_target(row, taught)
+            if target is None:
+                c["changes"] = False
+                why["changes"] = "invalid or incomplete target"
+            else:
+                row["teacher_answer"] = target
         # What a Deep Dream can train this scene along: the answer with the
         # note. A server that reasons first gets the part its user sees,
         # without the reasoning: reasoning was all it trained on otherwise.
@@ -394,3 +401,33 @@ async def check(row, signal, items, reader, lessons, *, plain=False):
         why["matters_why"] = answer.get("why")
     drop = next((k for k in ORDER if c[k] is False), None)
     return c, drop, why
+
+
+def native_target(row, answer):
+    """A completed checked action at the end of a reached teacher walk.
+
+    Reader calls are flat; training and schema validation use native calls.
+    Older walks without completion metadata stay on the on-policy path.
+    """
+    import copy
+
+    from ..quick import visible
+    from ..steps import valid_action
+
+    walk = row.get("walk") or {}
+    actions = walk.get("actions") or []
+    if walk.get("end") != "reached" or not actions or not actions[-1].get("finished"):
+        return None
+    calls = []
+    for at, call in enumerate(answer.get("tool_calls") or []):
+        if not isinstance(call, dict):
+            return None
+        function = copy.deepcopy(call.get("function") or call)
+        calls.append({"id": f"target-{at}", "type": "function", "function": function})
+    text = answer.get("content") or ""
+    if actions[-1].get("reasoned"):
+        text = visible(text)
+    target = {"content": text, "tool_calls": calls, "finished": True}
+    if not (text.strip() or calls) or not valid_action(target, row.get("tools") or []):
+        return None
+    return target
