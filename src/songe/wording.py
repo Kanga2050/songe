@@ -948,7 +948,8 @@ def cloud_disclaimer(terms_url=""):
         " cloud model.",
         "During a Dream, Songe sends the moments it learns from to the provider you"
         " choose: the conversation up to that moment, your feedback, and your agent's"
-        " answers. The cloud model checks whether the new version does better.",
+        " answers. The cloud model answers the check's yes/no question: does the new"
+        " version do what you asked?",
         "It also sends practice scenes: made-up situations built from your agent's"
         " system prompt, its tools and the lesson, to get a reference answer that your"
         " own model rewrites in its own words and learns from. Nothing else changes.",
