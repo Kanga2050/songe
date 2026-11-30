@@ -51,6 +51,9 @@ class ArgumentParser(argparse.ArgumentParser):
         raise SystemExit(2)
 
 
+HIDDEN_ALIASES = ("cloud", "frontier")  # earlier names of `songe distill`
+
+
 def parser():
     p = ArgumentParser(
         prog=NAME, description="A local model that learns while you are idle."
@@ -109,8 +112,7 @@ def parser():
     ):
         commands.add_parser(name, help=text)
     cloud = commands.add_parser(
-        "cloud",
-        aliases=["frontier"],
+        "distill",
         help="Frontier distillation: Dreams learn with a cloud model (optional) · on|off|status|test",
     )
     cloud.add_argument(
@@ -149,6 +151,10 @@ def parser():
     uninstall.add_argument("--purge", action="store_true")
     uninstall.add_argument("--yes", action="store_true")
     uninstall.add_argument("--launchd-target", type=Path, help=argparse.SUPPRESS)
+    # Earlier names of `distill`, kept working but not shown in --help.
+    commands.metavar = "{" + ",".join(commands.choices) + "}"
+    for alias in HIDDEN_ALIASES:
+        commands._name_parser_map[alias] = cloud
     return p
 
 
@@ -1137,7 +1143,7 @@ def main(argv=None):
                     if waiting
                     else f"Learning requested · {NAME} status"
                 )
-        elif command in ("cloud", "frontier"):
+        elif command in ("distill", *HIDDEN_ALIASES):
             if not (root / "config.toml").exists():
                 raise ValueError(f"Uninitialized · {NAME} init")
             from .cloud.command import main as cloud_main

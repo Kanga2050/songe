@@ -74,7 +74,7 @@ upstream that is not plain HTTP on `localhost`, `127.0.0.1` or `::1`
 (`config.py`, `validate`). Your agent can be any client that speaks the
 OpenAI Chat Completions or Responses API.
 
-Frontier distillation (`songe cloud on`) is separate, optional and off by
+Frontier distillation (`songe distill on`) is separate, optional and off by
 default (`cloud/`). It lets the nightly Dream ask a cloud model you choose (OpenRouter, or another
 provider at an `https://` URL); your agent's own requests never go there.
 Turning it on needs you to accept what is sent, and a test: the model must
@@ -94,7 +94,7 @@ reference answer; your own model rewrites it in its own words, and the teacher s
 next to the lesson (`practice/sfd.py`). Reading and training stay on your own model.
 
 Instead of an API you can use the coding-agent CLI you are already logged
-in to: Claude Code or Codex (`songe cloud on --provider claude-code`, or pick
+in to: Claude Code or Codex (`songe distill on --provider claude-code`, or pick
 it under Configure; no key). Songe runs it once per question, with the
 question on stdin, in an empty temporary folder that is removed afterwards.
 It uses your login and your plan: that plan's terms on automated use and on

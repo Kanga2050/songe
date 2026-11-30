@@ -682,7 +682,7 @@ def test_cli_on_for_scripts(installed, provider, monkeypatch, capsys):
     from songe.log import Store
 
     monkeypatch.setenv("SONGE_CLOUD_API_KEY", KEY)
-    assert cli("cloud", "on", "--accept-disclaimer", "--budget", "2") == 0
+    assert cli("distill", "on", "--accept-disclaimer", "--budget", "2") == 0
     out = capsys.readouterr().out
     assert "Frontier distillation on · anthropic/claude-sonnet-5.5 via OpenRouter · works" in out
     assert "home folder" in out  # the disclaimer was shown
@@ -696,9 +696,9 @@ def test_cli_on_for_scripts(installed, provider, monkeypatch, capsys):
 def test_cli_on_without_acceptance_or_key_changes_nothing(installed, provider, monkeypatch, capsys):
     from songe.log import Store
 
-    assert cli("cloud", "on") == 1
+    assert cli("distill", "on") == 1
     assert "--accept-disclaimer" in capsys.readouterr().err
-    assert cli("cloud", "on", "--accept-disclaimer") == 1
+    assert cli("distill", "on", "--accept-disclaimer") == 1
     assert "SONGE_CLOUD_API_KEY" in capsys.readouterr().err
     assert cloud.load(Store(installed)).enabled is False
     assert provider.requests == []
@@ -709,7 +709,7 @@ def test_cli_on_failing_probe(installed, monkeypatch, capsys):
 
     monkeypatch.setattr(client, "TRANSPORT", httpx.MockTransport(Provider(verdicts=("no",))))
     monkeypatch.setenv("SONGE_CLOUD_API_KEY", KEY)
-    assert cli("cloud", "on", "--accept-disclaimer") == 1
+    assert cli("distill", "on", "--accept-disclaimer") == 1
     assert "answered a clear test case wrongly" in capsys.readouterr().err
     assert cloud.load(Store(installed)).enabled is False
 
@@ -725,7 +725,7 @@ def test_cli_interactive_on(installed, provider, monkeypatch, capsys):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": KEY)
-    assert cli("cloud", "on") == 0
+    assert cli("distill", "on") == 0
     settings = cloud.load(Store(installed))
     assert settings.enabled and settings.model == "anthropic/claude-opus-5.5"
     assert settings.budget_usd == 3.0
@@ -735,14 +735,14 @@ def test_cli_off_status_and_test(installed, provider, monkeypatch, capsys):
     from songe.log import Store
 
     monkeypatch.setenv("SONGE_CLOUD_API_KEY", KEY)
-    cli("cloud", "on", "--accept-disclaimer")
+    cli("distill", "on", "--accept-disclaimer")
     capsys.readouterr()
-    assert cli("cloud", "status") == 0
+    assert cli("distill", "status") == 0
     out = capsys.readouterr().out
     assert "on" in out and "…cdef" in out and KEY not in out and "test" in out
-    assert cli("cloud", "test") == 0
+    assert cli("distill", "test") == 0
     assert "works" in capsys.readouterr().out
-    assert cli("cloud", "off", "--forget-key") == 0
+    assert cli("distill", "off", "--forget-key") == 0
     assert "Frontier distillation off" in capsys.readouterr().out
     assert cloud.load(Store(installed)).enabled is False
     monkeypatch.delenv("SONGE_CLOUD_API_KEY")
@@ -752,12 +752,12 @@ def test_cli_off_status_and_test(installed, provider, monkeypatch, capsys):
 def test_songe_status_shows_cloud_learning_when_on(installed, provider, monkeypatch, capsys):
     monkeypatch.setattr(httpx.Client, "get", lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("stopped")))
     monkeypatch.setenv("SONGE_CLOUD_API_KEY", KEY)
-    cli("cloud", "on", "--accept-disclaimer")
+    cli("distill", "on", "--accept-disclaimer")
     capsys.readouterr()
     assert cli() == 0
     out = capsys.readouterr().out
     assert "Frontier distillation on · anthropic/claude-sonnet-5.5 via OpenRouter" in out
-    cli("cloud", "off")
+    cli("distill", "off")
     capsys.readouterr()
     cli()
     assert "Frontier distillation" not in capsys.readouterr().out

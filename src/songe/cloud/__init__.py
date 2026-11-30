@@ -88,6 +88,7 @@ class CloudSettings:
     budget_calls: int = 200  # per night, agent CLI providers
     disclaimer_for: str = ""  # the agent provider whose disclaimer lines were accepted
     codex_files_accepted_at: float = 0.0  # CODEX_FILE_ACCESS, accepted on its own
+    agent_path: str = ""  # where the agent CLI was found when set up (a service's PATH has none)
     # {night, provider, reason}: stopped for the rest of that night (the
     # plan's usage limit, the CLI missing, two timeouts in a row).
     limited: dict = field(default_factory=dict)
@@ -216,7 +217,7 @@ def available(store) -> Availability:
         return Availability(False, "no cloud model chosen")
     key, _ = keys.load(store.root)
     if not key:
-        reason = "the API key is missing · set it again with songe cloud on"
+        reason = "the API key is missing · set it again with songe distill on"
         _turn_off(store, reason)
         return Availability(False, reason)
     left = remaining(store, settings)
@@ -337,7 +338,7 @@ def _send_agent(store, settings, safe, row, *, check_budget):
         ledger.record(store, **row, sent=0, ok=0, error=f"not sent: {reason}")
         raise Unavailable(reason)
     try:
-        reply = agents.chat(settings.provider, settings.model, safe)
+        reply = agents.chat(settings.provider, settings.model, safe, path=settings.agent_path)
     except CloudError as exc:
         # Not installed or could not start: nothing was sent, nothing counted.
         ledger.record(store, **row, sent=int(exc.sent), ok=0, error=exc.reason, cost_usd=0.0,
@@ -380,12 +381,14 @@ def complete(store, messages, *, purpose, max_tokens=1024, temperature=0.0, drea
             # The plan's limit: no more asking tonight; tomorrow night it runs again.
             _stop_tonight(store, exc.reason)
         elif settings.agent and not exc.sent:
-            _stop_tonight(store, f"{exc.reason} · stopped for tonight")
+            # Gone since it was set up (uninstalled, moved): not something a
+            # new night fixes.
+            _turn_off(store, f"{exc.reason} · Frontier distillation turned off · songe distill on to fix")
         elif settings.agent and exc.timeout and ledger.timed_out_twice(store, settings.provider_label):
             # 180 s each: a Dream must not wait on it call after call.
             _stop_tonight(store, f"{settings.provider_label} timed out twice · stopped for tonight")
         elif exc.auth:
-            _turn_off(store, f"{exc.reason} · Frontier distillation turned off · songe cloud on to fix")
+            _turn_off(store, f"{exc.reason} · Frontier distillation turned off · songe distill on to fix")
         raise Unavailable(exc.reason) from exc
 
 
@@ -409,6 +412,7 @@ class ProbeResult:
     pricing: dict = field(default_factory=dict)
     cost_usd: float | None = None
     auth: bool = False
+    path: str = ""  # an agent CLI: where it was found
 
 
 def probe(store, settings: CloudSettings, key: str) -> ProbeResult:
@@ -482,13 +486,14 @@ def _probe_agent(store, settings):
     name = agents.label(settings.provider)
     # Nothing is run before what it means was accepted for this provider.
     if not accepted(settings):
-        return ProbeResult(False, f"accept what is sent with {name} first · songe cloud on, or Configure")
+        return ProbeResult(False, f"accept what is sent with {name} first · songe distill on, or Configure")
     if not codex_ok(settings):
         return ProbeResult(False, "Codex can read files on this machine · accept that first")
-    info = agents.detect(settings.provider, fresh=True)
+    info = agents.detect(settings.provider, fresh=True, remembered=settings.agent_path)
     if not info["found"]:
         command = catalog.AGENTS[settings.provider]["command"]
-        return ProbeResult(False, f"{name} is not installed · no `{command}` on PATH")
+        return ProbeResult(False, f"{name} is not installed · no `{command}` found")
+    settings = replace(settings, agent_path=info["path"])
     answers, _, failed = _probe_answers(store, settings, None)
     if failed is not None:
         return ProbeResult(False, failed.reason, auth=failed.auth)
@@ -497,7 +502,8 @@ def _probe_agent(store, settings):
     if answers != [True, False]:
         return ProbeResult(False, "answered a clear test case wrongly · it may not judge reliably")
     version = info["version"].split(" (")[0]
-    return ProbeResult(True, f"works · {version or name} · your login · {settings.budget_calls} calls a night")
+    return ProbeResult(True, f"works · {version or name} · your login · {settings.budget_calls} calls a night",
+                       path=info["path"])
 
 
 # ---- changing settings (CLI and dashboard) ----
@@ -538,7 +544,7 @@ def update(store, changes: dict) -> tuple[CloudSettings, ProbeResult | None]:
     if candidate.provider != current.provider:
         # A new provider: its own nightly calls by default, and another
         # provider's stop for the night does not apply.
-        candidate.limited = {}
+        candidate.limited, candidate.agent_path = {}, ""
         if candidate.agent and "budget_calls" not in changes:
             candidate.budget_calls = catalog.AGENTS[candidate.provider]["calls"]
     if "accept_disclaimer" in changes:
@@ -575,6 +581,7 @@ def update(store, changes: dict) -> tuple[CloudSettings, ProbeResult | None]:
             raise ValueError(f"Not turned on · {result.message}")
         candidate.context_window = result.context_window
         candidate.pricing = result.pricing
+        candidate.agent_path = result.path
         candidate.off_reason = ""
         if not current.enabled:
             candidate.enabled_at = time.time()
@@ -601,6 +608,7 @@ def test(store) -> ProbeResult:
     if result.ok:
         current.context_window = result.context_window
         current.pricing = result.pricing or current.pricing
+        current.agent_path = result.path or current.agent_path
     elif result.auth and current.enabled:
         current.enabled = False
         current.off_reason = f"{result.message} · Frontier distillation turned off"
@@ -688,7 +696,8 @@ def details(store) -> dict:
         },
         "models": [{"id": i, "label": label} for i, label in catalog.CURATED],
         "agents": [
-            {"id": p, "label": agents.label(p), "calls": catalog.AGENTS[p]["calls"], **agents.detect(p),
+            {"id": p, "label": agents.label(p), "calls": catalog.AGENTS[p]["calls"],
+             **agents.detect(p, remembered=settings.agent_path if p == settings.provider else ""),
              # The lines this agent adds to the disclaimer, shown when it is picked.
              "lines": agent_disclaimer(p)}
             for p in catalog.AGENT_PROVIDERS

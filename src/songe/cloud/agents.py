@@ -17,6 +17,12 @@ environment Songe runs in and nothing added.
   commands, not reading (live: it read a canary file outside its folder).
   So Codex needs its own acceptance (songe.cloud, CODEX_FILE_ACCESS).
 
+Finding them: the Songe service runs under launchd (systemd) with a bare
+PATH, and these CLIs install in the user's own folders (~/.local/bin, brew,
+npm, nvm...). So detect() looks on PATH, then in the usual install places,
+then asks the user's login shell; songe.cloud remembers the path it found,
+and the CLI runs with its own folder (and node's) on PATH.
+
 Neither reports its plan's limits in this mode: a limit shows up as a
 failed call, and songe.cloud stops asking for the rest of the night.
 """
@@ -65,24 +71,104 @@ def label(provider: str) -> str:
     return AGENTS[provider]["label"]
 
 
-def detect(provider: str, *, fresh: bool = False) -> dict:
-    """{found, path, version} of an agent CLI on PATH (kept for a minute)."""
+# Where these CLIs install, besides PATH ("~" is the user's home).
+INSTALL_DIRS = ("~/.local/bin", "~/.claude/local", "~/.claude/bin", "/opt/homebrew/bin", "/usr/local/bin",
+                "~/.npm-global/bin", "~/.bun/bin", "~/.volta/bin")
+SHELL_TIMEOUT = 5
+
+
+def _executable(path) -> bool:
+    return bool(path) and os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def install_dirs(provider: str) -> list[str]:
+    """The usual install places for an agent CLI, newest nvm node included."""
+    dirs = [os.path.expanduser(d) for d in INSTALL_DIRS]
+    nvm = sorted(Path(os.path.expanduser("~/.nvm/versions/node")).glob("*/bin"),
+                 key=lambda p: [int(x) if x.isdigit() else 0 for x in p.parent.name.lstrip("v").split(".")])
+    if nvm:
+        dirs.append(str(nvm[-1]))
+    if provider == "codex":
+        dirs.append(os.path.expanduser("~/.codex/packages/standalone/current/bin"))
+    return dirs
+
+
+def _login_shell(command: str) -> str:
+    """Where the user's login shell finds a command ('' if it doesn't)."""
+    shell = os.environ.get("SHELL") or ("/bin/zsh" if os.path.exists("/bin/zsh") else "")
+    if not shell:
+        return ""
+    try:
+        done = subprocess.run([shell, "-lc", f"command -v {command}"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=SHELL_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    found = next((line.strip() for line in reversed(done.stdout.splitlines()) if line.strip().startswith("/")), "")
+    return found if _executable(found) else ""
+
+
+def locate(provider: str, remembered: str = "") -> str:
+    """The agent CLI's absolute path: the one remembered while it still runs,
+    else on PATH, else in the usual install places, else the login shell's."""
+    if _executable(remembered):
+        return remembered
     command = AGENTS[provider]["command"]
-    path = shutil.which(command)
+    found = shutil.which(command)
+    if found:
+        return os.path.abspath(found)
+    for folder in install_dirs(provider):
+        candidate = os.path.join(folder, command)
+        if _executable(candidate):
+            return candidate
+    return _login_shell(command)
+
+
+def child_env(path: str) -> dict:
+    """The environment Songe runs in, with the CLI's own folder (where a
+    node-based CLI's node sits), its real folder and the usual install
+    places ahead on PATH (a launchd service's PATH has none of them), and
+    USER and LOGNAME when the service has none."""
+    folders = [os.path.dirname(path), os.path.dirname(os.path.realpath(path))]
+    folders += [d for d in (os.path.expanduser(x) for x in INSTALL_DIRS) if os.path.isdir(d)]
+    env = dict(os.environ)
+    seen, out = set(), []
+    for folder in [*folders, *env.get("PATH", "").split(os.pathsep)]:
+        if folder and folder not in seen:
+            seen.add(folder)
+            out.append(folder)
+    env["PATH"] = os.pathsep.join(out)
+    # Claude Code finds its login in the macOS keychain by the user's name:
+    # with no USER it answers "Not logged in" (live, env -i).
+    try:
+        import pwd
+
+        name = pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError, AttributeError):
+        name = ""
+    if name:
+        env.setdefault("USER", name)
+        env.setdefault("LOGNAME", name)
+    return env
+
+
+def detect(provider: str, *, fresh: bool = False, remembered: str = "") -> dict:
+    """{found, path, version} of an agent CLI (kept for a minute)."""
     cached = _found.get(provider)
-    if cached and not fresh and cached["path"] == path and time.time() - cached["at"] < 60:
+    if cached and not fresh and cached["remembered"] == remembered and time.time() - cached["at"] < 60 \
+            and (not cached["info"]["path"] or _executable(cached["info"]["path"])):
         return cached["info"]
+    path = locate(provider, remembered)
     info = {"found": False, "path": path or "", "version": ""}
     if path:
         try:
             done = subprocess.run([path, "--version"], capture_output=True, text=True, encoding="utf-8",
-                                  errors="replace",
-                                  timeout=VERSION_TIMEOUT, stdin=subprocess.DEVNULL)
+                                  errors="replace", timeout=VERSION_TIMEOUT, stdin=subprocess.DEVNULL,
+                                  env=child_env(path))
             words = (done.stdout or done.stderr).strip().splitlines()
             info = {"found": done.returncode == 0, "path": path, "version": words[0][:80] if words else ""}
         except (OSError, subprocess.TimeoutExpired):
             pass
-    _found[provider] = {"path": path, "at": time.time(), "info": info}
+    _found[provider] = {"remembered": remembered, "at": time.time(), "info": info}
     return info
 
 
@@ -185,20 +271,20 @@ def _codex(stdout: str, stderr: str, code: int, answer: Path) -> Reply:
                  cost_usd=0.0, cost_source="subscription", raw_usage=usage)
 
 
-def chat(provider: str, model: str, messages, *, timeout: float = TIMEOUT) -> Reply:
-    """One answer from the agent CLI, or CloudError with a plain reason
-    (`auth`: not logged in; `limit`: its plan's usage limit)."""
-    info = detect(provider)
+def chat(provider: str, model: str, messages, *, timeout: float = TIMEOUT, path: str = "") -> Reply:
+    """One answer from the agent CLI (at `path`, the one remembered, while it
+    is there), or CloudError with a plain reason (`auth`: not logged in;
+    `limit`: its plan's usage limit; `sent` False: it isn't there)."""
+    path = locate(provider, path)
     name, executable = label(provider), AGENTS[provider]["command"]
-    if not info["path"]:
-        raise _unsent(f"{name} is not installed · no `{executable}` on PATH")
+    if not path:
+        raise _unsent(f"{name} is not installed · no `{executable}` found")
     folder = Path(tempfile.mkdtemp(prefix="songe-cloud-"))
     try:
         try:
-            done = subprocess.run(command(provider, info["path"], model, folder), input=flatten(messages),
+            done = subprocess.run(command(provider, path, model, folder), input=flatten(messages),
                                   capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                  timeout=timeout, cwd=folder,
-                                  env=dict(os.environ))
+                                  timeout=timeout, cwd=folder, env=child_env(path))
         except subprocess.TimeoutExpired as exc:
             error = CloudError(f"{name} did not answer in {int(timeout)} seconds")
             error.timeout = True
@@ -211,6 +297,7 @@ def chat(provider: str, model: str, messages, *, timeout: float = TIMEOUT) -> Re
             reply = _codex(done.stdout, done.stderr, done.returncode, folder / "answer.txt")
         if not reply.model:
             reply.model = model or name
+        reply.raw_usage = dict(reply.raw_usage or {}) | {"path": path}
         return reply
     finally:
         shutil.rmtree(folder, ignore_errors=True)

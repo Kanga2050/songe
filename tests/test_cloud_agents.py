@@ -76,7 +76,13 @@ def fakes(tmp_path, monkeypatch):
         path.write_text(FAKE.format(python=sys.executable, name=name, version=version))
         path.chmod(0o755)
     log = tmp_path / "calls.jsonl"
-    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+    # Only the fakes and the system: never a real claude or codex on this machine's PATH.
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + "/usr/bin:/bin")
+    # This machine's own installs stay out of reach: a home of its own, no
+    # system install places, no login shell.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("SHELL", str(tmp_path / "no-shell"))
+    monkeypatch.setattr(agents, "INSTALL_DIRS", ("~/.local/bin", "~/.npm-global/bin"))
     monkeypatch.setenv("FAKE_LOG", str(log))
     monkeypatch.setenv("FAKE_MODE", "ok")
     agents._found.clear()
@@ -184,7 +190,7 @@ def test_the_probe_says_when_codex_is_logged_out(store, fakes, monkeypatch):
 def test_a_missing_cli_is_said_plainly(store, fakes, monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     agents._found.clear()
-    with pytest.raises(ValueError, match="Claude Code is not installed · no `claude` on PATH"):
+    with pytest.raises(ValueError, match="Claude Code is not installed · no `claude` found"):
         turn_on(store)
 
 
@@ -193,7 +199,7 @@ def test_a_slow_answer_times_out(store, fakes, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "slow")
     monkeypatch.setattr(agents, "TIMEOUT", 1)
     real = agents.chat
-    monkeypatch.setattr(agents, "chat", lambda p, m, msgs: real(p, m, msgs, timeout=1))
+    monkeypatch.setattr(agents, "chat", lambda p, m, msgs, **kw: real(p, m, msgs, **kw, timeout=1))
     with pytest.raises(cloud.Unavailable, match="did not answer in 1 seconds"):
         cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
     assert cloud.load(store).enabled  # a slow night is not a reason to turn it off
@@ -305,23 +311,24 @@ def test_an_overloaded_or_odd_failure_fails_only_that_call(store, fakes, monkeyp
     assert cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
 
 
-def test_a_cli_gone_missing_is_not_counted_and_stops_the_night(store, fakes, monkeypatch, tmp_path):
+def test_a_cli_gone_missing_is_not_counted_and_turns_it_off(store, fakes, monkeypatch, tmp_path):
     turn_on(store)
-    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    (tmp_path / "bin" / "claude").unlink()
     agents._found.clear()
     with pytest.raises(cloud.Unavailable, match="not installed"):
         cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
     row = ledger.calls(store)[-1]
     assert row["sent"] is False and ledger.counted(store) == 0
-    state = cloud.available(store)
-    assert not state and "stopped for tonight" in state.reason
+    settings = cloud.load(store)
+    assert not settings.enabled and "Claude Code is not installed" in settings.off_reason
+    assert "Frontier distillation turned off" in settings.off_reason
 
 
 def test_two_timeouts_in_a_row_stop_the_night(store, fakes, monkeypatch):
     turn_on(store)
     monkeypatch.setenv("FAKE_MODE", "slow")
     real = agents.chat
-    monkeypatch.setattr(agents, "chat", lambda p, m, msgs: real(p, m, msgs, timeout=1))
+    monkeypatch.setattr(agents, "chat", lambda p, m, msgs, **kw: real(p, m, msgs, **kw, timeout=1))
     with pytest.raises(cloud.Unavailable, match="did not answer"):
         cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
     assert cloud.available(store)  # one slow answer is not a pattern
@@ -331,8 +338,58 @@ def test_two_timeouts_in_a_row_stop_the_night(store, fakes, monkeypatch):
     assert not state and "timed out twice · stopped for tonight" in state.reason
 
 
-def test_songe_frontier_is_songe_cloud(store, fakes):
+def test_songe_distill_and_its_hidden_aliases(store, fakes):
     from songe.cli import parser
 
-    args = parser().parse_args(["frontier", "status"])
-    assert args.action == "status"
+    for name in ("distill", "cloud", "frontier"):
+        args = parser().parse_args([name, "on", "--provider", "codex", "--budget-calls", "5"])
+        assert args.command == name and args.action == "on" and args.budget_calls == 5
+    shown = parser().format_help()
+    assert ",distill," in shown and ",cloud" not in shown and "frontier" not in shown
+    assert "\n    cloud" not in shown
+
+
+def _moved(tmp_path, folder):
+    """The fake claude moved from PATH into `folder` (under the fake home)."""
+    target = tmp_path / "home" / folder
+    target.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "bin" / "claude").rename(target / "claude")
+    agents._found.clear()
+    return target / "claude"
+
+
+def test_a_service_with_a_bare_path_still_finds_and_remembers_it(store, fakes, monkeypatch, tmp_path):
+    """Under launchd PATH is /usr/bin:/bin: the CLI is found where it
+    installs, remembered, and run with its own folder on PATH."""
+    moved = _moved(tmp_path, ".local/bin")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    settings, found = turn_on(store)
+    assert found.ok and settings.agent_path == str(moved)
+    assert {a["id"]: a for a in cloud.details(store)["agents"]}["claude-code"]["path"] == str(moved)
+    # The remembered path is used, wherever PATH points.
+    env = agents.child_env(str(moved))
+    assert env["PATH"].split(os.pathsep)[0] == str(moved.parent)
+    assert "/usr/bin" in env["PATH"].split(os.pathsep)
+    monkeypatch.delenv("USER", raising=False)
+    assert agents.child_env(str(moved))["USER"]  # the keychain login is found by it
+    monkeypatch.setattr(agents, "install_dirs", lambda provider: [])
+    agents._found.clear()
+    assert cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge").text
+
+
+def test_the_login_shell_is_asked_last(store, fakes, monkeypatch, tmp_path):
+    moved = _moved(tmp_path, "somewhere/else")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    shell = tmp_path / "fake-shell"
+    shell.write_text(f"#!/bin/sh\necho 'motd line'\necho {moved}\n")
+    shell.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(shell))
+    assert agents.locate("claude-code") == str(moved)
+
+
+def test_a_remembered_path_that_disappears_is_looked_for_again(store, fakes, monkeypatch, tmp_path):
+    turn_on(store)
+    settings = cloud.load(store)
+    settings.agent_path = str(tmp_path / "gone" / "claude")
+    cloud.save(store, settings)
+    assert cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge").text

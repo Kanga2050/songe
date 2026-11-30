@@ -1,4 +1,5 @@
-"""`songe cloud on | off | status | test`: Frontier distillation.
+"""`songe distill on | off | status | test`: Frontier distillation
+(`songe cloud` and `songe frontier` still work, unlisted).
 
 With --provider claude-code or codex Songe runs that coding-agent CLI with
 the user's own login (cloud/agents.py): no key, a budget in calls per night
@@ -199,7 +200,7 @@ def turn_on(args, store):
             try:
                 accepted = accept_codex(args, interactive)
             except ValueError as exc:
-                error(exc, f"or choose another provider  {NAME} cloud on --provider claude-code")
+                error(exc, f"or choose another provider  {NAME} distill on --provider claude-code")
                 return 1
             if not accepted:
                 result("Nothing changed · Frontier distillation stays off")
@@ -218,13 +219,13 @@ def turn_on(args, store):
         with step(f"Testing {shown}", "Test passed"):
             settings, found = update(store, changes)
     except ValueError as exc:
-        error(exc, f"try again  {NAME} cloud on · details  {NAME} cloud status")
+        error(exc, f"try again  {NAME} distill on · details  {NAME} distill status")
         return 1
     result(f"Frontier distillation on · {settings.model or 'default model'} via {settings.provider_label} · {found.message}")
     facts([
         ("Budget", f"{settings.budget_calls} calls a night" if settings.agent else f"${settings.budget_usd:.2f} a night"),
-        ("Calls", f"listed in each Dream's record · {NAME} cloud status"),
-        ("Stop", f"{NAME} cloud off"),
+        ("Calls", f"listed in each Dream's record · {NAME} distill status"),
+        ("Stop", f"{NAME} distill off"),
     ])
     return 0
 
@@ -306,6 +307,6 @@ def main(args, store):
         if found.ok:
             result(found.message)
             return 0
-        error(found.message, f"change it  {NAME} cloud on")
+        error(found.message, f"change it  {NAME} distill on")
         return 1
     return show(store)
