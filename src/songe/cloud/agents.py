@@ -1,0 +1,205 @@
+"""Cloud providers that run the user's own logged-in coding-agent CLI
+(Claude Code, Codex) instead of an API: no key, the user's plan and login.
+
+Only songe.cloud calls this, with messages already redacted. Each call is
+one non-interactive run: the conversation flattened into one prompt on
+stdin, in a fresh empty temporary folder (removed afterwards), with the
+environment Songe runs in and nothing added.
+
+- Claude Code: `claude -p --output-format json --tools ""` and no MCP
+  servers, hooks or saved session: with no tools it cannot read files (live:
+  a canary file's contents were out of reach). Not --bare: that turns off
+  the subscription login ("Not logged in").
+- Codex: `codex exec --sandbox read-only --ephemeral`. Its shell can't be
+  turned off, and the read-only sandbox blocks writing and network access by
+  commands, not reading (live: it read a canary file outside its folder).
+  So Codex needs its own acceptance (songe.cloud, CODEX_FILE_ACCESS).
+
+Neither reports its plan's limits in this mode: a limit shows up as a
+failed call, and songe.cloud stops asking for the rest of the night.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from .client import CloudError, Reply
+
+TIMEOUT = 180  # seconds for one answer
+VERSION_TIMEOUT = 10
+SYSTEM = (
+    "Answer the request below directly and only from what it contains. Do not"
+    " use tools, read files or run commands. Reply with the answer alone."
+)
+
+AGENTS = {
+    "claude-code": {"label": "Claude Code", "command": "claude", "login": "run `claude` then /login"},
+    "codex": {"label": "Codex", "command": "codex", "login": "run `codex login`"},
+}
+
+LIMIT = re.compile(
+    r"usage limit|rate.?limit|limit reached|limit exceeded|hit your limit|too many requests"
+    r"|quota|try again (?:at|in) |\b429\b",
+    re.I,
+)
+LOGIN = re.compile(
+    r"not logged in|/login|please log ?in|codex login|unauthori[sz]ed|\b401\b|invalid api key"
+    r"|authentication|credentials|token (?:has )?expired|sign in",
+    re.I,
+)
+
+_found: dict = {}
+
+
+def is_agent(provider: str) -> bool:
+    return provider in AGENTS
+
+
+def label(provider: str) -> str:
+    return AGENTS[provider]["label"]
+
+
+def detect(provider: str, *, fresh: bool = False) -> dict:
+    """{found, path, version} of an agent CLI on PATH (kept for a minute)."""
+    command = AGENTS[provider]["command"]
+    path = shutil.which(command)
+    cached = _found.get(provider)
+    if cached and not fresh and cached["path"] == path and time.time() - cached["at"] < 60:
+        return cached["info"]
+    info = {"found": False, "path": path or "", "version": ""}
+    if path:
+        try:
+            done = subprocess.run([path, "--version"], capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace",
+                                  timeout=VERSION_TIMEOUT, stdin=subprocess.DEVNULL)
+            words = (done.stdout or done.stderr).strip().splitlines()
+            info = {"found": done.returncode == 0, "path": path, "version": words[0][:80] if words else ""}
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    _found[provider] = {"path": path, "at": time.time(), "info": info}
+    return info
+
+
+def flatten(messages) -> str:
+    """The conversation as one prompt: each turn under its role, tool calls
+    and their results written out."""
+    out = []
+    for m in messages:
+        role, content = m.get("role") or "user", m.get("content")
+        if isinstance(content, list):
+            content = "\n".join(p.get("text", "") for p in content if isinstance(p, dict))
+        text = str(content or "").strip()
+        for call in m.get("tool_calls") or []:
+            f = call.get("function") or call
+            args = f.get("arguments")
+            args = args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)
+            text += ("\n" if text else "") + f"[tool call] {f.get('name')}({args})"
+        name = {"system": "Instructions", "user": "User", "assistant": "Assistant", "tool": "Tool result"}.get(role, role)
+        if len(messages) == 1 and role == "user":
+            return text
+        out.append(f"## {name}\n{text}")
+    return "\n\n".join(out)
+
+
+def command(provider: str, path: str, model: str, folder: Path) -> list[str]:
+    if provider == "claude-code":
+        cmd = [path, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
+               "--no-session-persistence", "--settings", '{"disableAllHooks": true}', "--system-prompt", SYSTEM]
+        return cmd + (["--model", model] if model else [])
+    cmd = [path, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-C", str(folder),
+           "--json", "-o", str(folder / "answer.txt")]
+    return cmd + (["-m", model] if model else []) + ["-"]
+
+
+def _failure(provider: str, text: str, status=None) -> CloudError:
+    name = label(provider)
+    text = " ".join(str(text or "").split())
+    if LIMIT.search(text) or status == 429:
+        return CloudError(f"{name} usage limit reached · stopped for tonight", status=status, limit=True)
+    if LOGIN.search(text) or status in (401, 403):
+        return CloudError(f"{name} is not logged in · {AGENTS[provider]['login']}", auth=True, status=status)
+    return CloudError(f"{name} failed: {text[:160] or 'no answer'}", status=status)
+
+
+def _claude(stdout: str, stderr: str, code: int) -> Reply:
+    data = None
+    for line in reversed((stdout or "").strip().splitlines()):
+        try:
+            data = json.loads(line)
+            break
+        except ValueError:
+            continue
+    if not isinstance(data, dict):
+        if code != 0:
+            raise _failure("claude-code", f"{stdout} {stderr}")
+        raise CloudError("Claude Code sent an answer Songe couldn't read")
+    if data.get("is_error") or code != 0:
+        raise _failure("claude-code", f"{data.get('result')} {stderr}", data.get("api_error_status"))
+    usage = data.get("usage") or {}
+    prompt = sum(int(usage.get(k) or 0) for k in
+                 ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    models = list((data.get("modelUsage") or {}).keys())
+    return Reply(text=str(data.get("result") or ""), prompt_tokens=prompt,
+                 completion_tokens=int(usage.get("output_tokens") or 0), cost_usd=0.0,
+                 cost_source="subscription", model=models[0] if models else "",
+                 raw_usage=usage | {"notional_cost_usd": data.get("total_cost_usd")})
+
+
+def _codex(stdout: str, stderr: str, code: int, answer: Path) -> Reply:
+    usage, errors = {}, []
+    for line in (stdout or "").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = str(event.get("type") or "")
+        if kind == "turn.completed":
+            usage = event.get("usage") or usage
+        elif kind in ("error", "turn.failed"):
+            detail = event.get("message") or event.get("error") or ""
+            errors.append(detail.get("message", "") if isinstance(detail, dict) else str(detail))
+    text = answer.read_text(encoding="utf-8", errors="replace") if answer.exists() else ""
+    if errors or code != 0 or not text.strip():
+        raise _failure("codex", " ".join(errors) + " " + (stderr or "")[-600:] if (errors or code) else "no answer")
+    return Reply(text=text.strip(), prompt_tokens=int(usage.get("input_tokens") or 0),
+                 completion_tokens=int(usage.get("output_tokens") or 0)
+                 + int(usage.get("reasoning_output_tokens") or 0),
+                 cost_usd=0.0, cost_source="subscription", raw_usage=usage)
+
+
+def chat(provider: str, model: str, messages, *, timeout: float = TIMEOUT) -> Reply:
+    """One answer from the agent CLI, or CloudError with a plain reason
+    (`auth`: not logged in; `limit`: its plan's usage limit)."""
+    info = detect(provider)
+    name, executable = label(provider), AGENTS[provider]["command"]
+    if not info["path"]:
+        raise CloudError(f"{name} is not installed · no `{executable}` on PATH")
+    folder = Path(tempfile.mkdtemp(prefix="songe-cloud-"))
+    try:
+        try:
+            done = subprocess.run(command(provider, info["path"], model, folder), input=flatten(messages),
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  timeout=timeout, cwd=folder,
+                                  env=dict(os.environ))
+        except subprocess.TimeoutExpired as exc:
+            raise CloudError(f"{name} did not answer in {int(timeout)} seconds") from exc
+        except OSError as exc:
+            raise CloudError(f"{name} could not start: {exc.strerror or exc}") from exc
+        if provider == "claude-code":
+            reply = _claude(done.stdout, done.stderr, done.returncode)
+        else:
+            reply = _codex(done.stdout, done.stderr, done.returncode, folder / "answer.txt")
+        if not reply.model:
+            reply.model = model or name
+        return reply
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)

@@ -7,7 +7,9 @@ Last checked 2026-11-25.
 """
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
-PROVIDERS = ("openrouter", "custom")
+# API providers, then agent CLIs run with the user's own login (cloud/agents.py).
+PROVIDERS = ("openrouter", "custom", "claude-code", "codex")
+AGENT_PROVIDERS = ("claude-code", "codex")
 
 # (model id, label). The first one is the recommended default.
 CURATED = (
@@ -54,12 +56,16 @@ TERMS = {
 
 
 def base_url(provider: str, custom: str = "") -> str:
+    if provider in AGENT_PROVIDERS:
+        return ""
     return OPENROUTER_URL if provider == "openrouter" else custom.rstrip("/")
 
 
 def provider_label(provider: str, url: str = "") -> str:
     if provider == "openrouter":
         return "OpenRouter"
+    if provider in AGENT_PROVIDERS:
+        return {"claude-code": "Claude Code", "codex": "Codex"}[provider]
     from urllib.parse import urlparse
 
     return urlparse(url).hostname or "custom endpoint"

@@ -107,6 +107,8 @@ def spent(store, night=None) -> dict:
                            "completion": sum(c["completion_tokens"] or 0 for c in unknown)},
         "night": night,
         "calls": len(sent),
+        # What a calls-per-night budget counts: sent calls but the probe's.
+        "calls_counted": sum(1 for c in sent if c["purpose"] != "test"),
         "usd": round(sum(c["cost_usd"] or 0.0 for c in sent), 6),
         "cost_known": all(c["cost_usd"] is not None for c in sent if c["ok"]),
         "tokens": sum((c["prompt_tokens"] or 0) + (c["completion_tokens"] or 0) for c in sent),

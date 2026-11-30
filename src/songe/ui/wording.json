@@ -74,6 +74,10 @@
       "conversation",
       "conversations"
     ],
+    "tokens": [
+      "token",
+      "tokens"
+    ],
     "chars": [
       "char",
       "chars"
@@ -384,6 +388,11 @@
     "provider": "Provider",
     "provider_openrouter": "OpenRouter · recommended",
     "provider_custom": "Another OpenAI-compatible endpoint",
+    "provider_agent": "{name} (your login)",
+    "provider_agent_files": "{name} (your login) · can read files",
+    "model_agent_default": "blank for its default model",
+    "budget_calls": "Calls per night",
+    "on_line_agent": "{provider} (your login) · {used} of {budget} calls tonight",
     "base_url": "Base URL",
     "model": "Model",
     "model_other": "Other model id…",

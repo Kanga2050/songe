@@ -93,6 +93,19 @@ scene (a made-up situation built from your agent's system prompt, its tools and 
 reference answer; your own model rewrites it in its own words, and the teacher sees that rewrite
 next to the lesson (`practice/sfd.py`). Reading and training stay on your own model.
 
+Instead of an API you can use the coding-agent CLI you are already logged
+in to: Claude Code or Codex (`songe cloud on --provider claude-code`, or pick
+it under Configure; no key). Songe runs it once per question, with the
+question on stdin, in an empty temporary folder that is removed afterwards.
+It uses your login and your plan: that plan's terms on automated use and on
+training another model with its answers apply, and the calls count against
+its limits. The budget is calls per night (default 200) instead of dollars;
+when the plan's usage limit is reached, Songe stops asking until the next
+night. Claude Code runs with no tools, so it can't read files. Codex can:
+its read-only sandbox blocks writing and network access, not reading, and
+anything it reads goes to OpenAI without Songe's redaction, so choosing it
+needs a separate acceptance (`--accept-codex-file-access`).
+
 ## How is the learned version served on each model server?
 
 | Model server | How the new version is served |

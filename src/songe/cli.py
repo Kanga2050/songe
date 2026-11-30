@@ -114,10 +114,18 @@ def parser():
     cloud.add_argument(
         "action", nargs="?", default="status", choices=("on", "off", "status", "test")
     )
-    cloud.add_argument("--provider", choices=("openrouter", "custom"))
+    cloud.add_argument("--provider", choices=("openrouter", "custom", "claude-code", "codex"))
     cloud.add_argument("--base-url", help="Custom OpenAI-compatible endpoint")
     cloud.add_argument("--model", help="Model id at the provider")
     cloud.add_argument("--budget", type=float, help="Nightly budget in USD")
+    cloud.add_argument(
+        "--budget-calls", type=int, help="claude-code, codex: calls per night (your plan)"
+    )
+    cloud.add_argument(
+        "--accept-codex-file-access",
+        action="store_true",
+        help="codex: accept that it can read files on this machine (scripts)",
+    )
     cloud.add_argument(
         "--accept-disclaimer",
         action="store_true",

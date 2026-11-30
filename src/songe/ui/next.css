@@ -337,6 +337,9 @@ mark.after { background: color-mix(in srgb, var(--p) 18%, transparent); }
 .cloud-field input[hidden], .cloud-key[hidden] { display: none; }
 .cloud-key { font-family: var(--mono); font-size: .8125rem; }
 .cloud-note { margin-bottom: .75rem; font-size: .8125rem; }
+.cloud-note[hidden], .cloud-warning[hidden] { display: none; }
+.cloud-warning { display: flex; gap: .5rem; align-items: flex-start; margin-top: .5rem; padding: .5rem .625rem; border: 1px solid var(--line); border-radius: .375rem; }
+.cloud-warning input { margin-top: .2rem; flex: none; }
 .cloud-result { min-height: 1.25rem; font-size: .875rem; }
 .cloud-result[data-ok="false"] { color: var(--rust); }
 .cloud-result[data-ok="true"] { color: var(--p); }

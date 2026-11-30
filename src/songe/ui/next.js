@@ -1130,7 +1130,10 @@ async function cloudPatch(changes) {
   if (!r.ok) throw new Error(data.error || failed(r));
   return data;
 }
-function cloudConfigured(c) { return Boolean(c?.model && c?.key?.set && (c.provider !== 'custom' || c.base_url)); }
+function cloudConfigured(c) {
+  if (c?.kind === 'agent') return c.provider !== 'codex' || Boolean(c.codex_files_accepted);  // the user's own CLI login
+  return Boolean(c?.model && c?.key?.set && (c.provider !== 'custom' || c.base_url));
+}
 function renderCloud(c) {
   cloud = c || null;
   const C = W.cloud;
@@ -1152,7 +1155,10 @@ function renderCloud(c) {
     el('p', {class: 'cloud-links'},
       el('button', {type: 'button', class: 'text-action', onclick: () => cloudSetup(false)}, C.configure), ' · ',
       el('button', {type: 'button', class: 'text-action', onclick: () => cloudDisclaimer(false)}, C.whats_sent)),
-    c.enabled ? el('p', {class: 'cloud-line muted'}, fill(C.on_line, {model: c.model, spent, budget: money(c.budget_usd)})) : null,
+    c.enabled && c.limited ? el('p', {class: 'cloud-line bad'}, c.limited) : null,
+    c.enabled && !c.limited ? el('p', {class: 'cloud-line muted'}, c.kind === 'agent'
+      ? fill(C.on_line_agent, {provider: c.provider_label, used: tonight.calls_counted || 0, budget: c.budget_calls})
+      : fill(C.on_line, {model: c.model, spent, budget: money(c.budget_usd)})) : null,
     !c.enabled && c.off_reason ? el('p', {class: 'cloud-line bad'}, c.off_reason) : null].filter(Boolean));
 }
 async function cloudOff() {
@@ -1204,8 +1210,17 @@ async function cloudSetup(enabling, details = null) {
   try { details = details || await cloudDetails(); } catch (e) { say(fill(W.control_failed, {error: e.message}), true); return; }
   const s = details.settings;
   const field = (label, control, hidden = false) => { const f = el('label', {class: 'cloud-field'}, el('span', {class: 'label'}, label), control); f.hidden = hidden; return f; };
-  const provider = el('select', {}, el('option', {value: 'openrouter'}, C.provider_openrouter), el('option', {value: 'custom'}, C.provider_custom));
+  // Agent CLIs found on this machine run with the user's own login (no key).
+  const agents = (details.agents || []).filter(a => a.found || a.id === s.provider);
+  const isAgent = () => agents.some(a => a.id === provider.value);
+  const provider = el('select', {}, el('option', {value: 'openrouter'}, C.provider_openrouter), el('option', {value: 'custom'}, C.provider_custom),
+    agents.map(a => el('option', {value: a.id}, fill(a.id === 'codex' ? C.provider_agent_files : C.provider_agent, {name: a.label}))));
   provider.value = s.provider || 'openrouter';
+  const codexOk = el('input', {type: 'checkbox'});
+  codexOk.checked = Boolean(s.codex_files_accepted);
+  const agentLines = el('ul', {class: 'cloud-disclaimer'});
+  const codexBox = el('label', {class: 'cloud-warning'}, codexOk, ' ', el('span', {}, details.codex_warning || ''));
+  const agentNote = el('div', {class: 'cloud-note'}, agentLines, codexBox);
   const baseUrl = el('input', {type: 'url', placeholder: 'https://…/v1', value: s.base_url || ''});
   const known = details.models.map(m => m.id);
   const pick = el('select', {}, details.models.map(m => el('option', {value: m.id}, m.label)), el('option', {value: ''}, C.model_other));
@@ -1216,14 +1231,31 @@ async function cloudSetup(enabling, details = null) {
     el('button', {type: 'button', class: 'text-action', onclick: () => { keyNow.hidden = true; key.hidden = false; key.focus(); }}, C.replace)) : null;
   key.hidden = Boolean(s.key.set);
   const budget = el('input', {type: 'number', min: '0.1', step: '0.5', value: String(s.budget_usd ?? 1)});
+  const budgetCalls = el('input', {type: 'number', min: '1', step: '10', value: String(s.budget_calls ?? 200)});
   const resultLine = el('p', {class: 'cloud-result', role: 'status'}, s.last_test?.message ? `${s.last_test.ok ? '✓' : '✗'} ${s.last_test.message}` : '');
   const custom = field(C.base_url, baseUrl, provider.value !== 'custom');
   const typedField = field(C.model, typed, provider.value === 'openrouter' && pick.value !== '');
   const pickField = field(C.model, pick, provider.value !== 'openrouter');
-  const sync = () => { custom.hidden = provider.value !== 'custom'; pickField.hidden = provider.value !== 'openrouter'; typedField.hidden = provider.value === 'openrouter' && pick.value !== ''; };
+  const keyField = el('div', {class: 'cloud-field'}, el('span', {class: 'label'}, C.key), keyNow, key);
+  const budgetField = field(C.budget, budget), callsField = field(C.budget_calls, budgetCalls);
+  const sync = () => {
+    const agent = isAgent(), chosen = agents.find(a => a.id === provider.value);
+    custom.hidden = provider.value !== 'custom'; pickField.hidden = provider.value !== 'openrouter';
+    typedField.hidden = provider.value === 'openrouter' && pick.value !== '';
+    typed.placeholder = agent ? C.model_agent_default : 'provider/model-id';
+    keyField.hidden = agent; budgetField.hidden = agent; callsField.hidden = !agent; agentNote.hidden = !agent;
+    agentLines.replaceChildren(...(chosen?.lines || []).map(line => el('li', {}, line)));
+    codexBox.hidden = provider.value !== 'codex';
+  };
   provider.addEventListener('change', sync);
+  sync();
   pick.addEventListener('change', sync);
   const changes = () => {
+    if (isAgent()) {
+      const out = {provider: provider.value, model: typed.value.trim(), budget_calls: Math.round(Number(budgetCalls.value))};
+      if (provider.value === 'codex') out.accept_codex_file_access = codexOk.checked;
+      return out;
+    }
     const out = {provider: provider.value, model: (provider.value === 'openrouter' && pick.value) || typed.value.trim(), budget_usd: Number(budget.value)};
     if (provider.value === 'custom') out.base_url = baseUrl.value.trim();
     if (!key.hidden && key.value.trim()) out.api_key = key.value.trim();
@@ -1256,21 +1288,20 @@ async function cloudSetup(enabling, details = null) {
   const calls = details.calls || [];
   const dialog = modal(
     el('h2', {class: 'cloud-title'}, C.setup_title),
-    field(C.provider, provider), custom, pickField, typedField,
-    el('div', {class: 'cloud-field'}, el('span', {class: 'label'}, C.key), keyNow, key),
-    field(C.budget, budget),
-    s.cost_basis === 'list' || s.cost_basis === 'estimate'
+    field(C.provider, provider), agentNote, custom, pickField, typedField,
+    keyField, budgetField, callsField,
+    s.kind !== 'agent' && (s.cost_basis === 'list' || s.cost_basis === 'estimate')
       ? el('p', {class: 'muted cloud-note'}, s.cost_basis === 'list' ? C.budget_list : C.budget_estimate) : null,
     resultLine,
     el('div', {class: 'cloud-actions'},
       el('button', {type: 'button', class: 'text-action', onclick: () => dialog.close()}, C.cancel), test, primary),
     el('section', {class: 'cloud-calls'},
       el('p', {class: 'label'}, night ? fill(C.calls_title, {night: night.night}) : C.calls_none),
-      night ? el('p', {class: 'muted'}, fill(C.calls_total, {calls: night.calls, spent: !night.cost_known ? C.cost_unknown
+      night ? el('p', {class: 'muted'}, fill(C.calls_total, {calls: night.calls, spent: s.kind === 'agent' ? plural(night.tokens || 0, 'tokens') : !night.cost_known ? C.cost_unknown
         : night.estimated ? fill(C.cost_estimated, {spent: money(night.usd)}) : money(night.usd)})) : null,
       calls.length ? el('ul', {}, calls.map(call => el('li', {},
         el('span', {}, `${new Date(call.at * 1000).toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'})} · ${call.purpose} · ${call.model}`),
-        el('span', {class: 'muted'}, ` · ${plural(call.sent_chars, 'chars')} · ${call.sent ? (['list', 'estimate'].includes(call.cost_source) ? '≈ ' : '') + money(call.cost_usd) : C.not_sent}${call.ok ? '' : ` · ${call.error || C.failed}`}`),
+        el('span', {class: 'muted'}, ` · ${plural(call.sent_chars, 'chars')} · ${!call.sent ? C.not_sent : call.cost_source === 'subscription' ? plural((call.prompt_tokens || 0) + (call.completion_tokens || 0), 'tokens') : (['list', 'estimate'].includes(call.cost_source) ? '≈ ' : '') + money(call.cost_usd)}${call.ok ? '' : ` · ${call.error || C.failed}`}`),
         call.preview ? el('span', {class: 'cloud-preview'}, call.preview) : null))) : null));
 }
 

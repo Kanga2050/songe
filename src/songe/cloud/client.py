@@ -18,11 +18,12 @@ TRANSPORT = None
 
 
 class CloudError(Exception):
-    def __init__(self, reason, *, auth=False, status=None):
+    def __init__(self, reason, *, auth=False, status=None, limit=False):
         super().__init__(reason)
         self.reason = reason
         self.auth = auth
         self.status = status
+        self.limit = limit  # a plan's usage limit (agent CLIs): stop for the night
 
 
 @dataclass
@@ -31,7 +32,7 @@ class Reply:
     prompt_tokens: int | None
     completion_tokens: int | None
     cost_usd: float | None
-    cost_source: str  # "provider" | "pricing" | "unknown"
+    cost_source: str  # "provider" | "pricing" | "list" | "estimate" | "subscription" | "unknown"
     model: str = ""
     raw_usage: dict = field(default_factory=dict)
 

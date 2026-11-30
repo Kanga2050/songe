@@ -933,10 +933,21 @@ def flow_line(stage, text):
 # substance changes: everyone who turned it on accepts the new text again.
 CLOUD_DISCLAIMER_VERSION = 2  # 2: practice scenes are sent too (practice/sfd); the judge's real excerpts named
 CLOUD_DISCLAIMER_TITLE = "Learn with a cloud model"
+AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
+# Accepted on its own (CLI --accept-codex-file-access, its own checkbox):
+# shown wherever Codex is chosen.
+CODEX_FILE_ACCESS = (
+    "Codex can read files on this machine while it answers: its sandbox blocks writing and"
+    " network access, not reading. Anything it reads is sent to OpenAI without Songe's"
+    " redaction. Choose Claude Code or an API provider if that is not acceptable."
+)
 
 
-def cloud_disclaimer(terms_url=""):
-    """What is sent, to whom and why, in plain words (CLI and page)."""
+def cloud_disclaimer(terms_url="", provider=""):
+    """What is sent, to whom and why, in plain words (CLI and page). An
+    agent CLI provider (Claude Code, Codex) adds what using its login means;
+    Codex's file access is a separate warning (CODEX_FILE_ACCESS)."""
+    agent = AGENT_NAMES.get(provider)
     terms = (
         f"The provider's terms apply ({terms_url})."
         if terms_url
@@ -957,13 +968,24 @@ def cloud_disclaimer(terms_url=""):
         " contents and names in them are sent as they are. Before anything is sent,"
         " keys, tokens and passwords are removed, email addresses, phone numbers and"
         " IP addresses are replaced, and your home folder is shown as ~.",
-        "Spending stops at a nightly budget you set. Every call is listed in the"
-        " Dream's record.",
+        ("Calls stop at a nightly number you set." if agent else "Spending stops at a nightly budget you set.")
+        + " Every call is listed in the Dream's record.",
         terms + " Some providers restrict using their outputs to train other models;"
         " Songe trains your local model on what it learns. You decide whether that"
         " fits.",
+        *agent_disclaimer(provider),
         "Turning it off stops all calls at once.",
     ]
+
+
+def agent_disclaimer(provider):
+    """The lines an agent CLI provider adds to the disclaimer ([] for an API)."""
+    agent = AGENT_NAMES.get(provider)
+    if not agent:
+        return []
+    return [f"This uses your own {agent} login and its plan. Its terms on automated use and"
+            " on using its answers to train another model apply, and usage counts against"
+            " your plan's limits."]
 
 
 def money(usd):
@@ -988,6 +1010,13 @@ def cloud_line(cloud):
             return f"Cloud learning off · {cloud['off_reason']}"
         return None
     tonight = cloud.get("tonight") or {}
+    if cloud.get("kind") == "agent":
+        if cloud.get("limited"):
+            return f"Cloud learning on · {cloud['limited']}"
+        return (
+            f"Cloud learning on · {cloud.get('provider_label')} (your login)"
+            f" · {tonight.get('calls_counted', 0)} of {cloud.get('budget_calls')} calls tonight"
+        )
     spent = money(tonight.get("usd", 0.0)) if tonight.get("cost_known", True) else "cost unknown"
     if tonight.get("estimated") and tonight.get("cost_known", True):
         spent = "≈ " + spent
