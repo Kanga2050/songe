@@ -101,7 +101,7 @@ def cluster_of(store):
 # A contrast scene's row: an everyday message where its lesson must not
 # change the answer (write_contrast). Never a lesson's own scene.
 NOT_CONTRAST = "json_extract(payload,'$.contrast') IS NULL"
-CONTRAST_REVISION = 2
+CONTRAST_REVISION = 3
 
 
 def wanted(store, per_signal, kept=0, most=0):
@@ -408,7 +408,8 @@ async def like_messages(reader, request, count, answer="", written=()):
         for text in got.get("messages") or []:
             text = text.strip() if isinstance(text, str) else ""
             key = " ".join(text.lower().split())
-            if text and key not in seen:
+            placeholder = re.search(r"(?<!\w)\[(?:code|paste (?:code|data)|insert (?:code|data|text)(?: here)?)\]", text, re.I)
+            if text and key not in seen and not placeholder:
                 seen.add(key)
                 messages.append(text)
     return messages[:count]
@@ -646,10 +647,10 @@ async def write_contrast(store, reader, todo, deadline):
 
 
 CONTRAST_FAMILIES = (
-    ("code", "Ask for code and an explanation, or debugging with a reasoned fix. Make the task concrete and self-contained."),
-    ("explanation", "Ask for a detailed technical or factual explanation, including how or why it works. Supply any needed facts."),
-    ("creative", "Ask for substantive creative writing with developed content, not a short poem or a brief thank-you note."),
-    ("planning", "Ask for a multi-step plan or practical advice with reasons and concrete constraints."),
+    ("code", "Ask for code and an explanation, or show a complete failing code example with its input and ask for a reasoned fix."),
+    ("explanation", "Ask for a detailed technical or factual explanation of how or why something works. No email drafts, poems or plans."),
+    ("creative", "Ask for a developed story, scene or detailed character profile, not a short poem, a list of names or an email."),
+    ("planning", "Ask for a multi-step plan with reasons and concrete constraints. No standalone letter or email drafts."),
 )
 
 
@@ -662,15 +663,16 @@ async def contrast_messages(reader, signal, count):
     ]
     out, seen = [], set()
     for kind, instruction, number in groups:
-        prompt = P.CONTRAST.format(lesson=signal["lesson"], feedback=guide or signal["lesson"], count=number)
-        if instruction:
-            prompt += f"\n\nTask family: {kind}\n{instruction} The feedback must not apply. Keep the user's request natural."
+        template = P.CONTRAST_FAMILY if instruction else P.CONTRAST
+        prompt = template.format(lesson=signal["lesson"], feedback=guide or signal["lesson"],
+                                 count=number, family=kind, instruction=instruction)
         got = await reader.ask(prompt, P.LIKE_SCHEMA, "dream", temperature=0.8, max_tokens=300 + 150 * number)
         added = 0
         for text in got.get("messages") or []:
             text = text.strip() if isinstance(text, str) else ""
             key = " ".join(text.lower().split())
-            if text and key not in seen:
+            placeholder = re.search(r"(?<!\w)\[(?:code|paste (?:code|data)|insert (?:code|data|text)(?: here)?)\]", text, re.I)
+            if text and key not in seen and not placeholder:
                 seen.add(key)
                 out.append(text)
                 added += 1

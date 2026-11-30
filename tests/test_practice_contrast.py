@@ -57,3 +57,25 @@ def test_a_lesson_cluster_shares_its_refresh_allowance(store, monkeypatch):
                                   "drop": None, "variant": number, "contrast": True,
                                   "contrast_revision": practice.CONTRAST_REVISION})
     assert practice.wanted_contrast(store, 8) == []
+
+
+def test_each_family_batch_has_one_task_kind_instead_of_mixed_everyday_tasks():
+    writer = Writer()
+    asyncio.run(practice.contrast_messages(writer, SIGNAL, 8))
+    for prompt in writer.prompts:
+        assert "EVERY message must belong to this family" in prompt
+        assert "everyday questions and tasks of other kinds" not in prompt
+        assert "include needed code, inputs and facts" in prompt
+
+
+def test_an_unfilled_code_placeholder_is_not_a_contrast_request():
+    class MissingCode(Writer):
+        async def ask(self, prompt, *args, **kwargs):
+            answer = await super().ask(prompt, *args, **kwargs)
+            if 'Task family: code\n' in prompt:
+                answer['messages'][0] = 'Why does this crash? Here is the snippet: [code].'
+            return answer
+
+    texts = asyncio.run(practice.contrast_messages(MissingCode(), SIGNAL, 8))
+    assert len(texts) == 7
+    assert all('[code]' not in text for text in texts)
