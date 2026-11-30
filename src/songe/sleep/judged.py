@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import re
 
-from ..quick import differs, identical, verdict_of, visible
+from ..quick import answer_of, differs, identical, verdict_of, visible
 from .examples import answer
 from .prompts import paired_prompts, render
 
@@ -252,7 +252,7 @@ def follows(backend, step, answer):
     from ..practice.prompts import CHANGES
 
     target = step.get("teacher_answer") or {}
-    taught = {"text": target.get("content") or "", "tool_calls": target.get("tool_calls") or []}
+    taught = answer_of(target)
     if not (visible(taught["text"]) or taught["tool_calls"]):
         return False
     if not differs(taught, answer):

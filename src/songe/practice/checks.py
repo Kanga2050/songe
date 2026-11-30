@@ -260,22 +260,22 @@ async def plain_answer(reader, messages):
 async def changes(row, signal, reader):
     """(kept, why, the answer with the note): does the scene's note change
     what the served model answers, towards the lesson?"""
-    from ..quick import verdict_of, visible
+    from ..quick import answer_of, verdict_of, visible
     from ..sleep.judged import shown
     from .prompts import CHANGES
 
     plain, taught = await two_answers(row, reader)
-    before, after = ({"text": a["content"], "tool_calls": a.get("tool_calls") or []} for a in (plain, taught))
+    before, after = (answer_of(a) for a in (plain, taught))
     why = {"plain": shown(before, 300), "taught": shown(after, 300)}
     from ..steps import digest, valid_action
 
     def action_key(answer):
-        return digest([visible(answer["text"]), [c.get("function") for c in answer["tool_calls"]]])
+        return digest([visible(answer["text"]), answer["tool_calls"]])
 
     if not (visible(after["text"]) or after["tool_calls"]) or action_key(before) == action_key(after):
         return False, why | {"changes": "same"}, taught
     if row.get("tools") and (
-        not valid_action({"tool_calls": after["tool_calls"]}, row["tools"])
+        not valid_action(taught, row["tools"])
         or not taught["finished"] and not after["tool_calls"] and re.search(r'<tool_call|<function=', after["text"])
     ):
         return False, why | {"changes": "invalid action"}, taught
