@@ -11,7 +11,6 @@ from songe.practice import store as practice
 from songe.reading.client import Reader
 from songe.sleep import prompts
 
-
 TOOLS = [{"type": "function", "function": {"name": name, "parameters": {
     "type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}}
     for name in ("archive_email", "delete_email")]
@@ -139,3 +138,11 @@ async def test_the_reader_returns_tool_calls_without_executing_them(store):
         answer = await reader.reply_action(scene()['messages'], tools=TOOLS, max_tokens=128)
     assert bodies[0]['tools'] == TOOLS
     assert answer['finished'] is True and answer['tool_calls'][0]['function']['name'] == 'archive_email'
+
+
+def test_a_native_tool_target_can_retire_its_learned_note():
+    from songe.quick import answer_of
+    from songe.sleep import judged
+
+    step = {"teacher_answer": action("archive_email")}
+    assert judged.follows(None, step, answer_of(action("archive_email", '{"id": "m4"}', "different-id")))
