@@ -188,6 +188,7 @@ def references(base, steps, *, cache=None):
                 "prompt": prompt,
                 "teacher": teacher,
                 "y": y,
+                "sampled_now": fresh,
                 "tools": step.get("tools", []),
                 "tool_step": bool(step.get("action", {}).get("tool_calls")),
             }
@@ -518,10 +519,11 @@ def evaluate(
     for r in refs[len(rows) :]:
         getattr(candidate, "boundary", candidate.check)()
         # A first Dream's incumbent is the original base: its reference is
-        # already its own sampled answer. Adapted versions still answer anew.
+        # already its own sampled answer, if written in this check. Old cached
+        # references may predate runtime/sampling changes and are sampled anew.
         measured = kept(kept_as, "row", r, lambda r=r: measure_row(
             base, candidate, r, views,
-            **({"text": decode(r["y"])} if callable(decode) else {}),
+            **({"text": decode(r["y"])} if callable(decode) and r.get("sampled_now") else {}),
         ))
         rows.append({"id": r["id"], "conversation": r["conversation"], "drift": drift, **measured})
         commit()
