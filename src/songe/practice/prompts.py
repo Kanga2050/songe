@@ -170,7 +170,9 @@ CONTEXT_LIKE = """A user sent this message, including source material and a ques
 
 Write {count} new messages with the same source-and-question structure. Each must include its own invented source excerpt (a new title and new concrete facts) AND a question about it. Do not write questions about documents the assistant cannot see. Use the same language as the original question; the excerpt can keep its original language. Different subjects, names, titles and facts from the original and from each other. Do not copy real source facts.
 
-About half the questions should be fully answerable from their excerpts. For the others, give related information but leave out a detail the question asks; do not tell the assistant the detail is missing. Questions should sound like real short requests. Put source titles in the excerpt's heading, never as a citation after the question. Do not add response-format instructions or an answer to the question. A full message, including its excerpt, should be at most 220 words.
+{coverage}
+
+Questions should sound like real short requests. Put source titles in the excerpt's heading, never as a citation after the question. Do not add response-format instructions or an answer to the question. A full message, including its excerpt, should be at most 220 words.
 
 Answer with JSON only: {{"messages": ["...", "..."]}}"""
 

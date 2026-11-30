@@ -367,7 +367,14 @@ async def like_messages(reader, request, count, answer="", written=()):
         if contextual:
             raw = asked(request)
             said = raw if len(raw) <= 4000 else raw[:2500] + " … " + raw[-1500:]
-            prompt = P.CONTEXT_LIKE.format(asked=said, count=n)
+            missing = ((len(earlier) + len(messages)) // batch) % 2
+            coverage = (
+                "In EVERY message, the question asks one specific detail the excerpt does NOT state. "
+                "Give related concrete facts, but omit that detail. Do not tell the assistant it is missing."
+                if missing else
+                "In EVERY message, the question is fully answerable from the excerpt. Include all facts needed to answer."
+            )
+            prompt = P.CONTEXT_LIKE.format(asked=said, count=n, coverage=coverage)
         else:
             prompt = (
                 P.LIKE_ANSWER.format(asked=said, answer=answer[:1200], count=n)
