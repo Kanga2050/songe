@@ -39,6 +39,16 @@ def test_synthesis_requires_scope_and_a_real_quote_and_never_falls_back_to_user_
     assert notes.interpreted({"error": "no answer"}, said) == {"kind": "none"}
 
 
+def test_forget_clears_note_interpretations_for_every_learner(store):
+    # Interpretations contain a supporting quote from the original recording.
+    other = store.scoped("another-model")
+    store.set(notes.KEY, {"a": interpretation()})
+    other.set(notes.KEY, {"b": interpretation()})
+    store.forget()
+    assert store.get(notes.KEY) is None
+    assert other.get(notes.KEY) is None
+
+
 def test_repeated_process_corrections_need_independent_conversations(config, store):
     note = interpretation(durability="recurring")
     signal(store, "a", "three lines per mail", note)
