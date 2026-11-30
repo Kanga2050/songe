@@ -651,7 +651,8 @@ status lines.
   the student's does not (`changes`, the teacher's answer taken from its
   walk). The walk's earlier steps are the sample's context, never trained
   (`pool.practice_steps`, id `<scene>#s<n>` for a walked scene;
-  `practice_revisions` counts the same ids): trained on every step of the
+  `practice_revisions` counts the same ids; a row keeps only that context,
+  `step_context`, and the count of steps before it, `later`): trained on every step of the
   walk, the student learned the teacher's looking around (frontier-arms,
   Qwen3.8-27B: loops on the eval 1 -> 8, tool calls per task 20 -> 29, the
   rule not learned); trained on the last step only, the rule transferred

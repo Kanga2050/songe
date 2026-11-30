@@ -245,7 +245,10 @@ def translate(step, names, ws):
 
 
 def coerce(value, spec):
-    """A value written as text, typed as the tool schema says."""
+    """A value written as text, typed as the tool schema says; a value that
+    already has a type (the teacher's own call) is kept as it is."""
+    if not isinstance(value, str):
+        return value
     kind = (spec or {}).get("type")
     if kind == "integer":
         return int(value)
@@ -270,11 +273,11 @@ def build_path(dream, frame):
     """build, and what the agent sees before each right step after the
     first: the earlier right steps done with their outputs (a file tool's
     computed from the files, a shell's as the dream wrote it). The first
-    right step is taken where the dream's messages end; each later one is a
-    training sample of its own, so the step the lesson is about is practised
-    even when doing it right takes a step or two first. Nothing is run: a
-    sample's context follows the right path, and the student acts once at
-    each step. (messages, problems, files, contexts)."""
+    right step is taken where the dream's messages end; the last one is the
+    step the lesson is about, the scene's one training sample, so it is
+    practised even when doing it right takes a step or two first (the steps
+    before it are context, never trained: see practice.pool.practice_steps).
+    Nothing is run. (messages, problems, files, contexts)."""
     messages, problems, ws = _build(dream, frame)
     tools = frame["tools"]
     names = tool_names(tools)
@@ -291,11 +294,21 @@ def build_path(dream, frame):
     return messages, problems, ws.files, contexts
 
 
-def right_path(dream, frame):
-    """(contexts, problems of the right steps): build_path's later contexts."""
-    _, before, _, _ = build_path(dream | {"right_steps": []}, frame)
-    _, problems, _, contexts = build_path(dream, frame)
-    return contexts, problems[len(before):]
+def walked(contexts):
+    """What a row keeps of the contexts before its later steps: how many
+    there are, and the last one (the context at the step its lesson is
+    about), the only ones read (practice.pool, checks, sfd)."""
+    return {"later": len(contexts)} | ({"step_context": contexts[-1]} if contexts else {})
+
+
+def later_steps(row):
+    """How many steps a row's scene takes before the one its lesson is about."""
+    return row["later"] if "later" in row else len(row.get("path") or [])  # path: rows before walked()
+
+
+def at_step(row):
+    """The context at the step a row's lesson is about."""
+    return row.get("step_context") or (row.get("path") or [None])[-1] or row["messages"]
 
 
 def build_scene(dream, frame):

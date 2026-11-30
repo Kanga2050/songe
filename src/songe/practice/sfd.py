@@ -14,7 +14,9 @@ in the local model's own words:
    per-token probabilities on that answer, as the local model would write
    it, give the hand-off: the first point where it is confident (8-token
    moving average of NLL or of top-20 entropy under 0.5, staying so for 8
-   tokens). The local model writes on from there.
+   tokens). The local model writes on from there, its tool calls read back
+   from its template's markup; when it is never confident the cloud answer
+   is the draft as it is (kept_share 0).
 3. Both versions: the local model answers the scene again with that draft
    (the hybrid, or the cloud answer as text on other servers) in view, in
    its own words: the rewrite.
@@ -118,20 +120,43 @@ def with_user(messages, text):
 
 def parsed(text):
     """The first JSON object in a reply, leniently ({} when there is none)."""
-    text = str(text or "")
+    text, decoder = str(text or ""), json.JSONDecoder()
     start = text.find("{")
     while start >= 0:
-        depth = 0
-        for i in range(start, len(text)):
-            depth += {"{": 1, "}": -1}.get(text[i], 0)
-            if depth == 0:
-                try:
-                    value = json.loads(text[start:i + 1])
-                    return value if isinstance(value, dict) else {}
-                except ValueError:
-                    break
+        try:
+            value, _ = decoder.raw_decode(text, start)
+            if isinstance(value, dict):
+                return value
+        except ValueError:
+            pass
         start = text.find("{", start + 1)
     return {}
+
+
+TOOL_CALL = re.compile(r"<tool_call>(.*?)(?:</tool_call>|$)", re.S)
+
+
+def drafted(text, tools):
+    """A local model's raw continuation as readable(): its visible text, then
+    each tool call it wrote in its template's markup as name(arguments)."""
+    from ..sleep.evaluate import xml_call
+
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
+    say = re.split(r"<tool_call>|<function=", text, maxsplit=1)[0]
+    calls = []
+    for segment in TOOL_CALL.findall(text) or ([text[text.index("<function="):]] if "<function=" in text else []):
+        segment = segment.strip()
+        try:
+            value = json.loads(segment)
+            fn = value.get("function", value) if isinstance(value, dict) else {}
+            call = {"name": fn.get("name"), "arguments": fn.get("arguments") or {}} if fn.get("name") else None
+        except ValueError:
+            call = xml_call(segment, tools)
+        if call:
+            calls.append(call)
+        else:  # cut off mid-call: what it was writing, without the markup
+            say += "\n" + re.sub(r"</?(?:tool_call|function|parameter)[^>]*>", " ", segment)
+    return readable(say, calls)
 
 
 def cloud_answer(store, context, tools, lesson):
@@ -205,11 +230,13 @@ async def hybrid(reader, messages, tools, answer):
     if len(nll) < len(ids):
         return None
     k = handoff(nll, entropy)
+    if k == len(ids):  # never confident: the cloud answer is the draft, nothing written on
+        return readable(answer["say"], answer["tool_calls"]), 0.0
     r = await post(f"{reader.url}/completions", json={"model": reader.model, "prompt": head + ids[:k],
                                                        "max_tokens": CONTINUE_TOKENS, "temperature": 0.7})
     r.raise_for_status()
     draft = (await text_of(ids[:k]) if k else "") + r.json()["choices"][0].get("text", "")
-    return draft.strip(), k / len(ids)
+    return drafted(draft, tools), k / len(ids)
 
 
 async def attach(store, reader, row, lesson, state):
@@ -217,10 +244,11 @@ async def attach(store, reader, row, lesson, state):
     practice's {"on": bool}, set off once the cloud is unavailable. Returns
     whether the scene got one."""
     from ..sleep.prompts import practice_messages
+    from .frame import at_step
 
     if not state.get("on"):
         return False
-    context = (row.get("path") or [row["messages"]])[-1]
+    context = at_step(row)
     tools = row.get("tools") or []
     try:
         answer = await asyncio.to_thread(cloud_answer, store, context, tools, lesson)

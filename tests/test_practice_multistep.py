@@ -1,5 +1,5 @@
-"""Practice scenes with right steps: every step from the moment to the one
-the lesson is about is a training sample, and an agent's scene is kept only
+"""Practice scenes with right steps: the step the lesson is about is the
+scene's one training sample (the steps before it are context), and an agent's scene is kept only
 when the note changes what the model does at that last step. The model is
 faked; nothing in a scene is ever run."""
 
@@ -8,7 +8,7 @@ import json
 
 from songe.practice import pool
 from songe.practice import store as practice
-from songe.practice.frame import frame_from_request, right_path
+from songe.practice.frame import build_path, frame_from_request
 from tests.test_practice import Writer, corrected_twice
 from tests.test_reading import SCENE, args
 
@@ -48,14 +48,15 @@ def test_each_later_right_step_gets_its_own_context():
     assert result == {"role": "tool", "tool_call_id": call["tool_calls"][0]["id"],
                       "content": " tax.py | 2 +-\n 1 file changed"}
     # A scene with one right step has no later context; the last step is never added.
-    assert right_path(STEPPED | {"steps": [], "right_steps": STEPPED["right_steps"][1:]}, frame) == ([], [])
+    _, problems, _, contexts = build_path(STEPPED | {"steps": [], "right_steps": STEPPED["right_steps"][1:]}, frame)
+    assert (contexts, problems) == ([], [])
 
 
 def test_a_reply_before_the_last_right_step_is_a_problem():
     # The user would have to answer it, and the scene says nothing of what they say.
     early_reply = STEPPED | {"steps": [], "right_steps": [
         {"say": "Shall I commit?", "tool": "", "args": args(), "output": ""}, *STEPPED["right_steps"]]}
-    contexts, problems = right_path(early_reply, framed())
+    _, problems, _, contexts = build_path(early_reply, framed())
     assert contexts == [] and problems == ["right step 1: a reply before the last step"]
 
 
@@ -106,7 +107,7 @@ def test_the_teacher_walks_to_the_step_and_the_scene_is_kept(store):
     note changes what is committed."""
     writer = Acting()
     (row,) = acted(store, writer)
-    assert row["walk"]["end"] == "reached" and row["path"] == []
+    assert row["walk"]["end"] == "reached" and row["later"] == 0 and "step_context" not in row
     assert row["drop"] is None and row["checks"]["reached"] is True and row["checks"]["changes"] is True
     # The forced choice between lessons is not asked of a scene with right steps.
     assert "matters" not in writer.asked and row["checks"]["matters"] is None
@@ -129,7 +130,9 @@ def test_the_teachers_look_around_becomes_a_step_of_the_path(store, monkeypatch)
     writer = Acting(teacher=("git status --short", "git commit -am 'fix: round VAT'"))
     (row,) = acted(store, writer)
     assert row["walk"]["end"] == "reached" and len(row["walk"]["actions"]) == 2
-    (later,) = row["path"]
+    # Only the context at the step is kept, and how many steps came before it.
+    assert row["later"] == 1 and "path" not in row
+    later = row["step_context"]
     assert later[: len(row["messages"])] == row["messages"]
     call, result = later[len(row["messages"]):]
     assert json.loads(call["tool_calls"][0]["function"]["arguments"]) == {"command": "git status --short"}
@@ -195,3 +198,60 @@ def test_the_teachers_note_carries_the_users_own_wording(store):
     asyncio.run(practice.write(store, Acting(), 1))
     (row,) = practice.practice(store)
     assert row["teacher_note"] == "The user expects this in all their work:\nRead the failing test before editing any code."
+
+
+def test_the_step_is_recognised_in_any_tool_case_and_for_code():
+    from songe.practice.walk import is_the_step
+
+    commit = {"tool": "shell", "args": args(command="git commit -m 'fix: x'")}
+    bash = {"content": "", "tool_calls": [{"name": "Bash", "arguments": json.dumps({"command": "git commit -m y"})}]}
+    assert is_the_step(bash, commit)
+    readme = {"tool": "write", "args": args(path="README.md")}
+    wrote = {"content": "", "tool_calls": [{"name": "Write", "arguments": json.dumps({"file_path": "/w/README.md"})}]}
+    assert is_the_step(wrote, readme)
+    code = {"tool": "execute", "args": args(code="print(1)")}
+    ran = {"content": "", "tool_calls": [{"name": "execute", "arguments": json.dumps({"code": "print(2)"})}]}
+    shelled = {"content": "", "tool_calls": [{"name": "bash", "arguments": json.dumps(
+        {"command": "python3 - <<'EOF'\nprint(2)\nEOF"})}]}
+    assert is_the_step(ran, code) and is_the_step(shelled, code) and not is_the_step(bash, code)
+
+
+def test_a_teachers_typed_arguments_are_taken_as_they_are():
+    """The teacher's own call has JSON-typed arguments (a todo list, edits):
+    they are not parsed again as text."""
+    from songe.practice.frame import Workspace, add_step, coerce
+
+    assert coerce([{"a": 1}], {"type": "array"}) == [{"a": 1}]
+    assert coerce('[{"a": 1}]', {"type": "array"}) == [{"a": 1}]
+    tools = [{"type": "function", "function": {"name": "todowrite", "parameters": {
+        "type": "object", "properties": {"todos": {"type": "array"}}, "required": ["todos"]}}}]
+    messages, problems = [], []
+    step = {"say": "", "tool": "todowrite", "args": {"todos": [{"content": "fix"}]}, "output": "ok"}
+    add_step(messages, problems, Workspace("/w", []), tools, {"todowrite"}, step, "walk step 1")
+    assert problems == []
+    assert json.loads(messages[0]["tool_calls"][0]["function"]["arguments"]) == {"todos": [{"content": "fix"}]}
+
+
+def test_reasoning_alone_does_not_make_two_answers_differ():
+    from songe.practice.checks import whole
+
+    call = [{"name": "shell", "arguments": "{\"command\": \"git commit -m x\"}"}]
+    assert whole({"text": "<think>a</think>Done.", "tool_calls": call}) == whole({"text": "<think>b</think>Done.", "tool_calls": call})
+    assert whole({"text": "Done.", "tool_calls": call}) != whole({"text": "Done.", "tool_calls": []})
+
+
+def test_a_scene_never_reached_is_not_asked_the_forced_choice(store):
+    writer = Acting(teacher=("git log --oneline",))
+    (row,) = acted(store, writer)
+    assert row["drop"] == "reached" and "matters" not in writer.asked
+
+
+def test_a_walked_scene_s_sample_is_found_for_dream_examples(store, monkeypatch):
+    from songe.sleep.examples import practice_moments
+
+    monkeypatch.setattr(pool, "held_out", lambda signal_id, extra=(): False)
+    (row,) = acted(store, Acting(teacher=("git status --short", "git commit -am 'fix: round VAT'")))
+    (step,) = pool.practice_steps(store)
+    assert step["id"].endswith("#s2")
+    (moment,) = practice_moments(store, [step], "trained")
+    assert moment["meta"]["signal"]["id"] == row["signal_id"]

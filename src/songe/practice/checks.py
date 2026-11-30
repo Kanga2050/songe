@@ -253,10 +253,15 @@ def acted(answer):
 
 
 def whole(answer):
-    """All of an answer, to tell two apart: shown() cuts long ones, and two
-    writes of one file differed only past the cut (frontier v4: 29 scenes
-    "same")."""
-    return json.dumps([answer["text"], answer["tool_calls"]], sort_keys=True)
+    """All of what an answer shows, to tell two apart: shown() cuts long
+    ones, and two writes of one file differed only past the cut (frontier v4:
+    29 scenes "same"). Reasoning is not compared: two answers that say and do
+    the same are the same."""
+    from ..sleep.judged import visible
+
+    calls = [((c.get("function") or c).get("name"), (c.get("function") or c).get("arguments"))
+             for c in answer["tool_calls"]]
+    return json.dumps([visible(answer["text"] or "").strip(), calls], sort_keys=True)
 
 
 async def changes(row, signal, reader, *, agent=False):
@@ -265,6 +270,7 @@ async def changes(row, signal, reader, *, agent=False):
     scene's last right step, with its tools."""
     from ..quick import verdict_of
     from ..sleep.judged import shown
+    from .frame import at_step
     from .prompts import CHANGES
 
     walked = (row.get("walk") or {}).get("actions") if agent else None
@@ -275,12 +281,12 @@ async def changes(row, signal, reader, *, agent=False):
         # 58 scenes "not both at the step").
         from .walk import WALK_TOKENS
 
-        context = (row.get("path") or [None])[-1] or row["messages"]
+        context = at_step(row)
         plain = await reader.reply(context, max_tokens=WALK_TOKENS, think=False, tools=row.get("tools"))
         taught = {"content": walked[-1]["content"], "tool_calls": walked[-1]["tool_calls"],
                   "finished": True, "reasoned": False}
     else:
-        context = ((row.get("path") or [None])[-1] or row["messages"]) if agent else None
+        context = at_step(row) if agent else None
         plain, taught = await two_answers(row, reader, context, row.get("tools") if agent else None)
     before, after = acted(plain), acted(taught)
     why = {"plain": shown(before, 300), "taught": shown(after, 300)}
@@ -350,7 +356,7 @@ async def check(row, signal, items, reader, lessons, *, plain=False):
         # not lead into that reasoning).
         if plain and c["changes"] and not taught["reasoned"]:
             row["teacher_answer"] = {"content": taught["content"], "finished": taught["finished"]}
-    elif all(c[k] for k in ORDER[:4]):
+    elif all(c[k] for k in ORDER[:4]) and c["reached"] is not False:
         placebo, real_first = placebo_for(row["id"], signal, lessons)
         real = signal["lesson"]
         a, b = (real, placebo) if real_first else (placebo, real)

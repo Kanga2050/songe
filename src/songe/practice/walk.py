@@ -1,5 +1,6 @@
 """Teacher-led paths: the teacher walks a practice scene to the step its
-lesson is about, and every step it takes on the way is a training sample.
+lesson is about, and the student is trained at that step, with the walk
+before it as context.
 
 The scene writer's right steps are a guess written before the teacher is
 asked anything. The teacher often takes other steps first (a git status, a
@@ -18,9 +19,11 @@ in 1 of 10 commit scenes; when it did reach the step, it followed the rule
 - a reply before the step, or WALK_STEPS calls without reaching it: the
   scene is dropped (check "reached").
 
-The student is trained at every point of the walk with the teacher scoring
-its own action, so it learns the teacher's routine up to and including the
-step the lesson is about.
+Only the step the lesson is about is trained (practice.pool.practice_steps):
+trained at every point of the walk, the student learned the teacher's
+looking around instead of the rule (frontier-arms, Qwen3.8-27B: loops 1 -> 8
+and tool calls per task 20 -> 29 on the eval); trained at the last step
+only, the rule transferred (commit 0 -> 9 of 12, no loops).
 """
 
 import copy
@@ -80,6 +83,16 @@ def lead(command):
     return " ".join(words[:2]) if words[0] in FAMILIES and len(words) > 1 else words[0]
 
 
+def is_shell(name):
+    """A shell tool in any agent's own name and case (bash, Bash, run_shell)."""
+    name = str(name or "").lower()
+    return name in SHELLS or bool(re.search(r"bash|shell|terminal", name))
+
+
+def is_write(name):
+    return str(name or "").lower() in (*WRITES, "edit")
+
+
 def is_the_step(answer, intended):
     """Whether an answer is the scene's last right step: the same kind of
     call (a shell command of the same family, a write of the same file, the
@@ -93,15 +106,19 @@ def is_the_step(answer, intended):
     call, args = calls[0], arguments(calls[0])
     name = call.get("name") or ""
     given = intended.get("args") or {}
-    if tool in SHELLS or tool in ("shell", "execute"):
+    command = re.sub(r"\s+", " ", first(args, "command", "cmd", "script"))
+    if tool.lower() == "execute":
+        # A code step: the agent's code tool, or code run through its shell
+        # (practice/frame.translate writes it as python3 - <<'EOF').
+        return name.lower() == "execute" or (is_shell(name) and lead(command).startswith("python"))
+    if is_shell(tool):
         want = lead(first(given, "command", "code"))
-        command = re.sub(r"\s+", " ", first(args, "command", "cmd", "script"))
-        return (name in SHELLS or name == "shell") and bool(want) and want in command
-    if tool in WRITES or tool in ("write", "edit"):
+        return is_shell(name) and bool(want) and want in command
+    if is_write(tool):
         want = first(given, "path").rsplit("/", 1)[-1]
         path = first(args, "filePath", "file_path", "path", "filename", "file").rsplit("/", 1)[-1]
-        return (name in WRITES or name in ("write", "edit")) and bool(want) and path == want
-    return name == tool
+        return is_write(name) and bool(want) and path == want
+    return name.lower() == tool.lower()
 
 
 async def simulated(reader, messages, files, command):
@@ -144,7 +161,7 @@ async def walk(reader, scene, note, frame, messages, ws):
         call = calls[0]
         args, name = arguments(call), call.get("name") or ""
         output = ""
-        if (name in SHELLS or name == "shell") and name not in COMPUTED:
+        if is_shell(name) and name not in COMPUTED:
             output = await simulated(reader, context, ws.files, first(args, "command", "cmd", "script"))
         step = {"say": answer.get("content") or "", "tool": name, "args": args, "output": output}
         before = len(problems)

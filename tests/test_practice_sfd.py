@@ -126,3 +126,48 @@ def test_the_hand_off_is_the_first_sure_stretch():
     assert sfd.handoff([sure] * 20, [3.0] * 20) == 0
     assert sfd.handoff([unsure] * 5 + [sure] * 30, [3.0] * 35) > 0
     assert sfd.handoff([unsure] * 20, [3.0] * 20) == 20
+
+
+def test_a_hand_off_that_is_never_sure_rewrites_the_cloud_answer(store, monkeypatch):
+    """Never confident: nothing is written on, the cloud answer is the draft."""
+    cloud_on(monkeypatch)
+    head, answer, end = [1, 2, 3], list(range(100, 140)), 99
+    paths = []
+
+    def server(request):
+        body = json.loads(request.content)
+        paths.append((request.url.path, body.get("max_tokens")))
+        if request.url.path == "/tokenize":
+            return httpx.Response(200, json={"tokens": head if body["add_generation_prompt"] else head + answer + [end]})
+        if request.url.path == "/detokenize":
+            return httpx.Response(200, json={"prompt": "<|im_end|>" if body["tokens"] == [end] else "x"})
+        dists = [None] * len(head) + [{str(t): {"logprob": -3.0}} | {str(9000 + j): {"logprob": -3.0} for j in range(19)}
+                                      for t in answer]
+        return httpx.Response(200, json={"choices": [{"text": "", "prompt_logprobs": dists}]})
+
+    writer = Acting()
+    writer.server, writer.url, writer.model = "vllm", "http://x/v1", "m"
+    writer.client = httpx.AsyncClient(transport=httpx.MockTransport(server))
+    (row,) = written(store, writer)
+    assert row["sfd"] == row["sfd"] | {"version": "handoff", "kept_share": 0.0}
+    assert ("/v1/completions", sfd.CONTINUE_TOKENS) not in paths  # nothing written on
+    drafts = [m for m, _ in writer.replied if "A draft of your next response" in str(m[-1].get("content"))]
+    assert "shell({\"command\": \"git commit -am 'fix: round VAT'\"})" in drafts[0][-1]["content"]
+
+
+def test_a_continuation_s_tool_call_markup_is_read_back_as_a_call():
+    tools = [{"type": "function", "function": {"name": "shell", "parameters": {
+        "type": "object", "properties": {"command": {"type": "string"}}}}}]
+    xml = "Committing.\n<tool_call>\n<function=shell>\n<parameter=command>\ngit commit -m 'fix: x'\n</parameter>\n</function>\n</tool_call>"
+    assert sfd.drafted(xml, tools) == "Committing.\nshell({\"command\": \"git commit -m 'fix: x'\"})"
+    hermes = '<think>hm</think>Ok.<tool_call>{"name": "shell", "arguments": {"command": "ls"}}</tool_call>'
+    assert sfd.drafted(hermes, tools) == 'Ok.\nshell({"command": "ls"})'
+    cut = "Ok.\n<tool_call>\n<function=shell>\n<parameter=command>\ngit comm"
+    assert "<" not in sfd.drafted(cut, tools) and "git comm" in sfd.drafted(cut, tools)
+
+
+def test_the_cloud_reply_s_json_is_found_even_with_braces_in_its_strings():
+    reply = 'Sure: {"say": "use {name}", "tool": "write", "arguments": {"content": "a } b {"}} done'
+    assert sfd.parsed(reply) == {"say": "use {name}", "tool": "write", "arguments": {"content": "a } b {"}}
+    assert sfd.parsed("{not json} then {\"say\": \"ok\"}") == {"say": "ok"}
+    assert sfd.parsed("nothing") == {}

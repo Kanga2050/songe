@@ -12,6 +12,7 @@
 import json
 
 from ..steps import digest
+from .frame import at_step, later_steps
 
 # One signal in this many keeps its scenes out of training, so the check
 # stage has practice the candidate never saw ("new practice"). Split by
@@ -56,7 +57,7 @@ def final_id(scene_id, later):
 def practice_steps(store, split="train"):
     """Kept scenes as steps: the training ones, or the held-out ones. One
     sample per scene, at the step its lesson is about: the end of the
-    teacher's walk (practice/walk; row["path"][-1]), or the scene's moment when
+    teacher's walk (practice/walk; frame.at_step), or the scene's moment when
     it took no step on the way. The steps before it are context, never
     trained: trained on every step of the walk, the student learned the
     teacher's looking around (frontier-arms, Qwen3.8-27B: loops 1 -> 8 and
@@ -83,7 +84,7 @@ def practice_steps(store, split="train"):
             continue
         steps.append(
             {
-                "id": final_id(row["id"], len(row.get("path") or [])),
+                "id": final_id(row["id"], later_steps(row)),
                 # Replay and clustering group a lesson's scenes together.
                 "conversation": "signal:" + row["signal_id"],
                 "split": split,
@@ -94,7 +95,7 @@ def practice_steps(store, split="train"):
                 # was kept by it (a plain chat's scene): what a note's test
                 # compares the new version's answer with (sleep.judged.learned).
                 "teacher_answer": row.get("teacher_answer"),
-                "context": (row.get("path") or [row["messages"]])[-1],
+                "context": at_step(row),
                 "tools": row.get("tools") or [],
                 "hindsight": [{"role": "user", "content": row["teacher_note"]}],
                 "action": {},
@@ -127,7 +128,7 @@ def practice_revisions(store):
     with store.connect() as db:
         rows = db.execute(
             "SELECT id, rowid, json_extract(payload,'$.signal_id'),"
-            " COALESCE(json_array_length(payload,'$.path'), 0) FROM practice"
+            " COALESCE(json_extract(payload,'$.later'), json_array_length(payload,'$.path'), 0) FROM practice"
             " WHERE model_id=? AND kept=1"
             " AND COALESCE(json_array_length(payload,'$.messages'), 0) > 0",
             (store.model_id,),
