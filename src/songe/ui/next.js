@@ -311,10 +311,10 @@ function preferenceList(lessons, model) {
       : el('li', {}, el('span', {class: 'text'}, l.text, l.edited ? el('span', {class: 'muted'}, ` · ${W.lesson_yours}`) : null),
       l.count > 1 ? el('span', {class: 'muted count'}, `×${l.count}`) : null,
       model ? [
-        el('button', {type: 'button', class: 'text-action', onclick: () => startEditing(l)}, W.lesson_edit),
-        el('button', {type: 'button', class: 'text-action', title: W.lesson_off_title,
+        el('button', {type: 'button', class: 'outline-small', onclick: () => startEditing(l)}, W.lesson_edit),
+        el('button', {type: 'button', class: 'outline-small', title: W.lesson_off_title,
           onclick: () => control('lesson_off', {model, id: l.id, off: true})}, W.lesson_off),
-        el('button', {type: 'button', class: 'text-action remove-lesson', title: W.remove_lesson_title,
+        el('button', {type: 'button', class: 'outline-small neutral remove-lesson', title: W.remove_lesson_title,
           onclick: () => { if (window.confirm(W.remove_lesson_confirm)) control('remove_lesson', {model, id: l.id}); }}, W.remove_lesson)] : null)))
     : el('p', {class: 'empty'}, W.preferences_empty);
 }
@@ -351,7 +351,7 @@ function deepLessonItem(model, l, pick) {
     el('div', {class: 'lesson-main'},
       el('span', {class: 'lesson-text', title: l.text}, l.text),
       el('span', {class: 'muted evidence'}, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}`)),
-    pick ? el('button', {type: 'button', class: 'text-action lesson-edit-link', onclick: () => startEditing(l)}, W.lesson_edit) : null);
+    pick ? el('button', {type: 'button', class: 'outline-small lesson-edit-link', onclick: () => startEditing(l)}, W.lesson_edit) : null);
 }
 
 // ---- The Deep Dream panel: what it trains, before it starts ----

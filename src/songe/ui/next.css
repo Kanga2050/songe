@@ -391,4 +391,12 @@ mark.after { background: color-mix(in srgb, var(--p) 18%, transparent); }
    than it (an outline in the accent colour); per-lesson Edit in the accent. */
 .deep-edit { padding: .45rem .9rem; border: 1px solid var(--p); border-radius: .5rem; background: transparent; color: var(--p); font: inherit; font-size: .875rem; font-weight: 500; cursor: pointer; }
 .deep-edit:hover, .deep-edit:focus-visible { background: var(--lav); outline: none; }
-.lesson-row .lesson-edit-link { color: var(--p); opacity: 1; font-weight: 500; }
+/* Every Edit (and the other per-lesson actions) as one family: the outline
+   button of Edit lessons, smaller; Remove in a neutral outline, so it never
+   looks like the main action. */
+.outline-small { flex: none; padding: .2rem .6rem; border: 1px solid var(--p); border-radius: .375rem; background: transparent; color: var(--p); font: inherit; font-size: .75rem; font-weight: 500; line-height: 1.4; cursor: pointer; }
+.outline-small:hover, .outline-small:focus-visible { background: var(--lav); outline: none; }
+.outline-small.neutral { border-color: var(--faint, var(--muted)); color: var(--muted); }
+.outline-small.neutral:hover, .outline-small.neutral:focus-visible { border-color: var(--muted); background: var(--tint, transparent); }
+.lesson-row .outline-small { margin-left: auto; align-self: flex-start; }
+.lesson-list .outline-small { margin-left: .5rem; }
