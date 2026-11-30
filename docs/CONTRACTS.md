@@ -640,6 +640,22 @@ status lines.
   which is never trained on.
 - **Real tasks never enter training.** Only practice scenes and rehearsal are
   trained on.
+- **A practice scene (an agent's) is trained at one step: the one its lesson
+  is about.** The scene writer names it (the last of its right steps); the
+  teacher (the model with the note, "The user expects this in all their
+  work:" and the lesson, the user's own wording when they edited it) walks
+  the scene to it (`practice/walk.py`: its other calls are done in the scene,
+  file results computed, shell output written by the model, nothing run;
+  `reached`), and the scene is kept only when, at that step, both the student
+  and the teacher take it and the teacher's version follows the lesson where
+  the student's does not (`changes`, the teacher's answer taken from its
+  walk). The walk's earlier steps are the sample's context, never trained
+  (`pool.practice_steps`, id `<scene>#s<n>` for a walked scene;
+  `practice_revisions` counts the same ids): trained on every step of the
+  walk, the student learned the teacher's looking around (frontier-arms,
+  Qwen3.8-27B: loops on the eval 1 -> 8, tool calls per task 20 -> 29, the
+  rule not learned); trained on the last step only, the rule transferred
+  (commit messages 0 -> 9 of 12, no loops).
 
 **Where it is served**
 

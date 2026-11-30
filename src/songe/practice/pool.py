@@ -46,8 +46,23 @@ def tools_digest(raw, tools):
     return _TOOLS_DIGESTS[key]
 
 
+def final_id(scene_id, later):
+    """A scene's sample id: its step the lesson is about. A walked scene's is
+    the step after its `later` earlier ones ("<scene>#s3"), so a sample written
+    before the walk (the first step) is never taken for it."""
+    return "practice:" + scene_id + (f"#s{later + 1}" if later else "")
+
+
 def practice_steps(store, split="train"):
-    """Kept scenes as steps: the training ones, or the held-out ones."""
+    """Kept scenes as steps: the training ones, or the held-out ones. One
+    sample per scene, at the step its lesson is about: the end of the
+    teacher's walk (practice/walk; row["path"][-1]), or the scene's moment when
+    it took no step on the way. The steps before it are context, never
+    trained: trained on every step of the walk, the student learned the
+    teacher's looking around (frontier-arms, Qwen3.8-27B: loops 1 -> 8 and
+    tool calls per task 20 -> 29 on the eval, the rule not learned); trained
+    on the last step only, the rule transferred (commit 0 -> 9 of 12, no
+    loops)."""
     with store.connect() as db:
         rows = db.execute(
             "SELECT rowid, payload, json_extract(payload,'$.tools') FROM practice"
@@ -68,7 +83,7 @@ def practice_steps(store, split="train"):
             continue
         steps.append(
             {
-                "id": "practice:" + row["id"],
+                "id": final_id(row["id"], len(row.get("path") or [])),
                 # Replay and clustering group a lesson's scenes together.
                 "conversation": "signal:" + row["signal_id"],
                 "split": split,
@@ -79,7 +94,7 @@ def practice_steps(store, split="train"):
                 # was kept by it (a plain chat's scene): what a note's test
                 # compares the new version's answer with (sleep.judged.learned).
                 "teacher_answer": row.get("teacher_answer"),
-                "context": row["messages"],
+                "context": (row.get("path") or [row["messages"]])[-1],
                 "tools": row.get("tools") or [],
                 "hindsight": [{"role": "user", "content": row["teacher_note"]}],
                 "action": {},
@@ -88,10 +103,6 @@ def practice_steps(store, split="train"):
                 "env_fingerprint": tools_digest(tools, row.get("tools")),
             }
         )
-        # Each later right step is a sample of its own: the earlier right
-        # steps done, the student acting once more (practice/frame.right_path).
-        for n, context in enumerate(row.get("path") or [], 2):
-            steps.append(steps[-1] | {"id": f"practice:{row['id']}#s{n}", "context": context})
     return steps
 
 
@@ -122,15 +133,10 @@ def practice_revisions(store):
             (store.model_id,),
         ).fetchall()
     waiting = not_admitted(store) if rows else set()
-    # A scene's later right steps are samples of their own (practice_steps):
-    # without them the measured pool never matched and measuring started
-    # again and again, never training (live: quick eval, a two-step scene).
-    return {
-        "practice:" + scene + (f"#s{n}" if n > 1 else ""): rowid
-        for scene, rowid, signal, later in rows
-        if signal not in waiting
-        for n in range(1, later + 2)
-    }
+    # The same ids practice_steps yields (its final step per scene): when they
+    # differed, the measured pool never matched and measuring started again
+    # and again, never training (live: quick eval, a two-step scene).
+    return {final_id(scene, later): rowid for scene, rowid, signal, later in rows if signal not in waiting}
 
 
 MOMENTS_PER_CONVERSATION = 3  # judged.PER_UNIT: a conversation's test moments

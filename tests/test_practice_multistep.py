@@ -124,7 +124,7 @@ def test_the_teacher_walks_to_the_step_and_the_scene_is_kept(store):
 
 def test_the_teachers_look_around_becomes_a_step_of_the_path(store, monkeypatch):
     """The teacher runs git status first: that call is done in the scene with
-    a simulated output, and its commit is the next step. Both are samples."""
+    a simulated output, and its commit is the next step, the one sample."""
     monkeypatch.setattr(pool, "held_out", lambda signal_id, extra=(): False)
     writer = Acting(teacher=("git status --short", "git commit -am 'fix: round VAT'"))
     (row,) = acted(store, writer)
@@ -135,9 +135,14 @@ def test_the_teachers_look_around_becomes_a_step_of_the_path(store, monkeypatch)
     assert json.loads(call["tool_calls"][0]["function"]["arguments"]) == {"command": "git status --short"}
     assert result["content"] == " M tax.py" and "simulate" in writer.asked
     assert row["drop"] is None
-    first, second = pool.practice_steps(store)
-    assert first["context"] == row["messages"] and second["context"] == later
-    assert second["id"] == f"practice:{row['id']}#s2" and second["hindsight"] == first["hindsight"]
+    # Only the step the lesson is about is trained: the look-around before
+    # it is context (trained on every walk step, the student learned the
+    # looking around: loops on the eval; on the last step only, the rule).
+    (only,) = pool.practice_steps(store)
+    assert only["context"] == later and only["id"] == f"practice:{row['id']}#s2"
+    assert only["hindsight"] == [{"role": "user", "content": row["teacher_note"]}]
+    # Measuring counts the same samples (or it measures again and again).
+    assert set(pool.practice_revisions(store)) == {only["id"]}
 
 
 def test_a_teacher_that_never_reaches_the_step_drops_the_scene(store):
@@ -179,3 +184,14 @@ def test_the_step_the_lesson_is_about_is_recognised():
     reply = {"tool": "", "args": args()}
     assert is_the_step({"content": "Fixed the rounding.", "tool_calls": []}, reply)
     assert not is_the_step(call("git status"), reply)
+
+
+def test_the_teachers_note_carries_the_users_own_wording(store):
+    from songe import lessons
+
+    corrected_twice(store)
+    signal = practice.lesson_signals(store)[0]
+    lessons.edit(store, signal["id"], "Read the failing test before editing any code.")
+    asyncio.run(practice.write(store, Acting(), 1))
+    (row,) = practice.practice(store)
+    assert row["teacher_note"] == "The user expects this in all their work:\nRead the failing test before editing any code."
