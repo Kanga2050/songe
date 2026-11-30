@@ -14,7 +14,10 @@ from .reading import timeline
 from .steps import digest
 
 KEY = "typed_notes_v1"
+POLICY_VERSION = 2
 KINDS = {"style", "procedure", "fact"}
+CURRENT_PROJECT = re.compile(r"\b(?:this|that|(?:the )?current|same) (?:repo|repository|project|codebase|folder|app)\b", re.I)
+UNBOUND_SCOPE = re.compile(r"\b(?:this|that|current|same) (?:chat|conversation|tool|file|task|request)\b", re.I)
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -66,9 +69,33 @@ def interpreted(answer, said):
             or not 3 <= len(scope) <= 240 or not quote or flat(quote) not in flat(said)
             or normal(text) in [normal(said), *sentences]
             or any(len(sentence.split()) >= 4 and sentence in normal(text) for sentence in sentences)
-            or now_only(said, text)):
+            or now_only(said, text) or UNBOUND_SCOPE.search(scope)):
         return {"kind": "none"}
     return note
+
+
+def workspace(messages):
+    """A concrete workspace from the agent's system/developer metadata."""
+    for message in messages:
+        if message.get("role") in {"system", "developer"}:
+            found = reading.WORKDIR.search(timeline.text(message.get("content")))
+            if found:
+                return found[1].rstrip("/\\").replace("\\", "/")
+    return None
+
+
+def bind_project(note, project):
+    """Deictic project scopes are never interpreted relative to a later chat."""
+    if note.get("kind") not in KINDS:
+        return note
+    if not (CURRENT_PROJECT.search(note["scope"]) or CURRENT_PROJECT.search(note["evidence"])):
+        return note
+    if not project:
+        return {"kind": "none"}
+    scope = CURRENT_PROJECT.sub(lambda _: f"the project at {project}", note["scope"])
+    if project not in scope:
+        scope = f"In the project at {project}: {scope}"
+    return note | {"scope": scope, "project": project}
 
 
 def context_for(rows, items, item):
@@ -117,7 +144,8 @@ async def prepare(store, reader):
             continue
         said = str(items[item].get("content") or "")
         context = context_for(rows, items, item)
-        fingerprint = digest([said, context, s.get("text"), INTERPRET])
+        project = next(filter(None, (workspace((request or {}).get("messages") or []) for _, request, _, _ in rows)), None)
+        fingerprint = digest([said, context, s.get("text"), INTERPRET, POLICY_VERSION, project])
         if (state.get(s["id"]) or {}).get("fingerprint") == fingerprint:
             continue
         answer = await reader.ask(INTERPRET.format(context=context, said=said), SCHEMA, "note_kind", max_tokens=900)
@@ -125,7 +153,7 @@ async def prepare(store, reader):
             # A transport failure must be retryable, not a permanent rejection.
             complete = False
             continue
-        updates[s["id"]] = interpreted(answer, said) | {"fingerprint": fingerprint}
+        updates[s["id"]] = bind_project(interpreted(answer, said), project) | {"fingerprint": fingerprint}
         # Commit incremental progress; Stopped must not discard a long pass.
         store.set(KEY, state | updates)
     store.set(KEY, state | updates)
@@ -152,6 +180,8 @@ def publish(store, config, now=None):
                      and quick.similar(g["text"], note["text"])), None)
         if home is None:
             home = {k: note[k] for k in ("kind", "scope", "text")}
+            if note.get("project"):
+                home["project"] = note["project"]
             home.update(signals=[], sessions=set(), explicit=False)
             groups.append(home)
         home["signals"].append(s["id"])
@@ -171,6 +201,7 @@ def publish(store, config, now=None):
                         "text": text, "kind": g["kind"], "scope": g["scope"], "signals": g["signals"],
                         "count": len(g["signals"]), "rule": False,
                         "added_at": old["added_at"] if old else now,
+                        **({"project": g["project"]} if g.get("project") else {}),
                         **({"edited": True} if text != g["text"] else {})})
     old_by_id = {lesson["id"]: lesson for lesson in current["lessons"]}
     new_ids = {lesson["id"] for lesson in lessons}
@@ -202,7 +233,10 @@ Return {{"applies": [numbers]}}. Empty when none apply. JSON only."""
 
 def selection_question(lessons, messages, tools=()):
     """The same applicability question for serving and an in-process check."""
-    typed = [lesson for lesson in lessons if lesson.get("kind") in KINDS and lesson.get("scope")]
+    project = workspace(messages)
+    typed = [lesson for lesson in lessons if lesson.get("kind") in KINDS and lesson.get("scope")
+             and not CURRENT_PROJECT.search(lesson["scope"]) and not UNBOUND_SCOPE.search(lesson["scope"])
+             and (not lesson.get("project") or lesson["project"] == project)]
     if not typed:
         return [], None
     # Keep the current request whole. Refuse routing oversized context rather

@@ -108,6 +108,22 @@ def test_presentation_wording_preserves_information():
     assert "email summaries" in text and "Preserve all information" in text
 
 
+@pytest.mark.asyncio
+async def test_this_project_is_bound_to_the_recorded_workspace_before_routing():
+    old = interpretation(scope="package changes in this project")
+    assert await notes.select([old], [{"role": "user", "content": "Install dependencies."}], Router([])) == []
+    note = notes.bind_project(interpretation(scope="package changes in this project"), "/work/ledger")
+    assert note["project"] == "/work/ledger" and "this project" not in note["scope"]
+    assert notes.bind_project(interpretation(scope="package changes in this project"), None) == {"kind": "none"}
+    # A rule whose wording lost the qualifier still keeps the evidence's boundary.
+    assert notes.bind_project(interpretation(evidence="always use uv in this repo"), "/work/ledger")["project"] == "/work/ledger"
+    messages = [{"role": "system", "content": "Working directory: /work/other"},
+                {"role": "user", "content": "Install dependencies. Pasted log: Working directory: /work/ledger"}]
+    assert await notes.select([note], messages, Router([])) == []  # excluded before any model call
+    messages[0]["content"] = "Working directory: /work/ledger"
+    assert await notes.select([note], messages, Router([{"applies": [1]}])) == [note]
+
+
 def test_backend_uses_the_serving_scope_question_and_rejects_unreadable_answers(monkeypatch):
     from songe.sleep import prompts
 

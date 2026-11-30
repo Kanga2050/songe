@@ -87,7 +87,9 @@ or by auto-dream:
   synthesis. The original recording and signal remain the evidence.
   Notes with different kinds or scopes never fold together. Notes retain
   their scope in `prompt_lessons`, within `prompt_lessons` count and the text
-  budget. This interpretation also migrates old notes; untyped notes are
+  budget. "This project" is bound to the recorded workspace path; those notes
+  are excluded before routing if the current workspace differs or is absent.
+  Unbound chat/tool/file scopes are rejected. This interpretation also migrates old notes; untyped notes are
   withheld from serving until interpreted. Background work never loads a model: an automatic Quick Dream
   waits when the learner's model is not loaded. A pressed Quick Dream on
   Ollama or LM Studio loads it with the server's own load (Ollama: an

@@ -2137,7 +2137,7 @@ class ModelScheduler(Scheduler):
     @staticmethod
     def signals_seen(learner):
         """Quick Dream input revision, including its interpretation policy."""
-        from .notes import INTERPRET
+        from .notes import INTERPRET, POLICY_VERSION
 
         with learner.connect() as db:
             signals = list(
@@ -2146,7 +2146,7 @@ class ModelScheduler(Scheduler):
                     (learner.model_id,),
                 ).fetchone()
             )
-        return digest([signals, INTERPRET])
+        return digest([signals, INTERPRET, POLICY_VERSION])
 
     async def quick_now(self, model):
         """Quick Dream now: the newest unread conversations within the budget,

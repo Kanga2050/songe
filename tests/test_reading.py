@@ -971,7 +971,8 @@ async def test_quick_dream_reads_then_puts_the_lessons_in_the_prompt(config, sto
     lessons = quick.active(learner)
     # The recorded rule is synthesized and keeps its applicability boundary.
     assert [lesson["text"] for lesson in lessons] == ["Preserve existing entry points during renames."]
-    assert lessons[0]["scope"] == "renaming code in this project"
+    assert lessons[0]["scope"] == "renaming code in the project at /work/proj"
+    assert lessons[0]["project"] == "/work/proj"
     assert lessons[0]["kind"] == "procedure"
     assert lessons[0]["signals"] and ("learner", "consolidate") not in asked
     # Consolidation is off by default (Granite echoed and softened lessons).

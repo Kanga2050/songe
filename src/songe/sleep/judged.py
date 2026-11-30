@@ -157,11 +157,11 @@ def answers(backend, journal, steps, name, check, kept_as=None, notes=""):
     """Every moment's answer by the loaded version, resumable. kept_as: a
     KeptMeasurements (the incumbent's answers, reused on later Dreams).
     notes: the structured snapshot the version is served with (write)."""
-    from ..notes import MATCH
+    from ..notes import MATCH, POLICY_VERSION
     from ..steps import digest, revision_id
     from .evaluate import kept
 
-    served = [digest([notes, MATCH] if isinstance(notes, list) else notes)[:16]] if notes else []
+    served = [digest([notes, MATCH, POLICY_VERSION] if isinstance(notes, list) else notes)[:16]] if notes else []
     out = {}
     for step in steps:
         check()
@@ -367,13 +367,13 @@ def learned(backend, journal, lessons, scenes, name, check):
     learned when every answer follows it as well as the teacher's does. A
     lesson with no held-out scene cannot be shown learned, so its note
     stays."""
-    from ..notes import MATCH
+    from ..notes import MATCH, POLICY_VERSION
     from ..steps import digest
 
     out = []
     for lesson in lessons:
         beside = [other for other in lessons if other.get("id") != lesson.get("id")]
-        scope_key = digest([beside, MATCH])[:16]
+        scope_key = digest([beside, MATCH, POLICY_VERSION])[:16]
         own = {
             s["id"]: s
             for signal in lesson.get("signals") or []
