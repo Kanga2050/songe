@@ -210,6 +210,21 @@ def test_resource_identity_is_grounded_and_current_artifact_properties_are_not_s
     assert notes.interpreted(observation, "the amount column uses commas") == {"kind": "none"}
 
 
+def test_character_dialogue_cannot_become_its_authors_style_rule():
+    note = interpretation(text="Exclude sharks from the ongoing roleplay narration.",
+                          scope="roleplay narration", evidence="we dont want sharks")
+    assert notes.interpreted(note, '"we dont want sharks"') == {"kind": "none"}
+    mixed = '"we dont want sharks" (ooc: third person pls)'
+    assert notes.interpreted(note, mixed) == {"kind": "none"}
+    # The user's narrator correction beside character dialogue is evidence.
+    wish = note | {"text": "Narrate the ongoing story in third person.", "evidence": "third person pls"}
+    assert notes.interpreted(wish, mixed)["kind"] == "style"
+    # A coding CLI may quote its whole message; that is not character speech.
+    coding = interpretation(kind="procedure", text="Run the test suite before changing source files.",
+                            scope="code edits", evidence="always test before editing")
+    assert notes.interpreted(coding, '"always test before editing"')["kind"] == "procedure"
+
+
 @pytest.mark.asyncio
 async def test_opening_ooc_correction_is_note_only_evidence(config, store, monkeypatch):
     opening = "(ooc: past tense pls. third person. it keeps slipping back)"
@@ -251,6 +266,25 @@ def test_equivalent_recurring_scopes_keep_newest_operational_wording(config, sto
     quick.quick_dream(store, config)
     assert len(quick.active(store)) == 1
     assert quick.active(store)[0]["text"] == second["text"]
+
+
+@pytest.mark.parametrize("operation", ["remove", "off"])
+def test_new_equivalent_evidence_cannot_restore_a_suppressed_wish(config, store, operation):
+    from songe import lessons
+
+    signal(store, "a", "three lines per mail", interpretation())
+    quick.quick_dream(store, config)
+    original = quick.active(store)[0]
+    if operation == "remove":
+        quick.remove(store, original["id"])
+    else:
+        lessons.set_off(store, original["id"], True)
+    # The semantic interpretation found the same wish; lexical resemblance
+    # alone would miss this rewording and revive it after the user's choice.
+    signal(store, "b", "use the compact layout for each email", interpretation(
+        text="Electronic correspondence uses a trio of rows.", _same="a"), "new", revision=2)
+    quick.quick_dream(store, config)
+    assert quick.active(store) == []
 
 
 @pytest.mark.asyncio

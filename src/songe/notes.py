@@ -15,7 +15,7 @@ from .reading import timeline
 from .steps import digest
 
 KEY = "typed_notes_v1"
-POLICY_VERSION = 4
+POLICY_VERSION = 5
 KINDS = {"style", "procedure", "fact"}
 CURRENT_PROJECT = re.compile(r"\b(?:this|that|(?:the )?current|same) (?:repo|repository|project|codebase|folder|app)\b", re.I)
 UNBOUND_SCOPE = re.compile(r"\b(?:this|that|current|same) (?:chat|conversation|tool|file|task|request)\b", re.I)
@@ -70,7 +70,7 @@ def normal(value):
     return " ".join(re.findall(r"\w+", flat(value).casefold()))
 
 
-def interpreted(answer, said):
+def interpreted(answer, said, context=""):
     """Validate the interpretation; no raw-text fallback on an unusable answer."""
     from .reading.prompts import now_only
 
@@ -78,6 +78,16 @@ def interpreted(answer, said):
         return {"kind": (answer or {}).get("kind", "none") if isinstance(answer, dict) else "none"}
     note = {k: flat(answer.get(k)) for k in ("kind", "durability", "text", "scope", "evidence", "identity")}
     text, scope, quote = note["text"], note["scope"], note["evidence"]
+    roleplay = re.search(r"\b(roleplay|role.play|fictional|in.character)\b", f"{scope} {context}", re.I)
+    if roleplay:
+        ooc = re.findall(r"[\[(]\s*ooc\s*:\s*(.*?)[\])]", str(said), re.I | re.S)
+        if ooc:
+            if not any(flat(quote) in flat(part) for part in ooc):
+                return {"kind": "none"}
+        elif re.match(r"^\s*[\"'\u201c\u2018*>]", str(said)):
+            # A fictional character's speech/action is not its author's wish.
+            # Ordinary quoted CLI messages remain interpretable outside RP.
+            return {"kind": "none"}
     sentences = [normal(s) for s in re.split(r"(?<=[.!?。！？])\s+|\n", str(said))]
     if (note["durability"] not in {"explicit", "recurring"} or not 12 <= len(text) <= 300
             or not 3 <= len(scope) <= 240 or not quote or flat(quote) not in flat(said)
@@ -195,7 +205,7 @@ async def prepare(store, reader):
             # A transport failure must be retryable, not a permanent rejection.
             complete = False
             continue
-        note = bind_project(interpreted(answer, said), project)
+        note = bind_project(interpreted(answer, said, context), project)
         if note.get("kind") in KINDS:
             peers = [(sid, n) for sid, n in (state | updates).items() if sid != s["id"]
                      and n.get("_policy") == POLICY_VERSION and n.get("kind") == note["kind"]
@@ -227,7 +237,8 @@ def publish(store, config, now=None):
 
     now = time.time() if now is None else now
     current, typed = quick.state(store), store.get(KEY) or {}
-    excluded = off_ids(store) | set(store.get("absorbed_signals") or []) | set(current.get("removed_signals") or [])
+    suppressed = off_ids(store) | set(current.get("removed_signals") or [])
+    excluded = suppressed | set(store.get("absorbed_signals") or [])
     edits = choices(store)["edits"]
     groups = []
     with store.connect() as db:
@@ -244,6 +255,8 @@ def publish(store, config, now=None):
                for value in (note["text"], s.get("text", ""), s.get("lesson", ""))):
             continue
         root = note.get("_same", s["id"])
+        if root in suppressed:
+            continue
         home = next((g for g in groups if g["kind"] == note["kind"] and g.get("project") == note.get("project")
                      and (g["root"] == root or normal(g["scope"]) == normal(note["scope"])
                           and quick.similar(g["text"], note["text"]))), None)
