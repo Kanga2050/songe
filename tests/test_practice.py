@@ -762,7 +762,7 @@ def test_calibration_revisions_exclude_contrast_without_a_training_lesson(store,
     for signal in (train, held, reserved):
         for suffix, contrast in (("v1", False), ("c1", True)):
             practice.save(store, {"id": signal + "#" + suffix, "signal_id": signal,
-                                  "drop": None, "messages": [{"role": "user", "content": "a new task"}],
+                                  "drop": None, "teacher_note": "A lesson.", "messages": [{"role": "user", "content": "a new task"}],
                                   **({"contrast": True} if contrast else {})})
     steps = pool.practice_steps(store) + pool.practice_steps(store, split="held_out")
     expected = {s["id"]: revision_id(s) for s in steps}
