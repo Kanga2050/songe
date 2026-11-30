@@ -790,6 +790,7 @@ ANSWERS = {
     "review": {"signals": []},
     "note_kind": {"kind": "none", "durability": "none", "text": "", "scope": "", "evidence": "", "identity": ""},
     "note_same": {"same": 0},
+    "note_target": {"about": "assistant"},
     "dream": None,  # filled below
     "matters": {"why": "it is about this file", "answer": "A"},
 }

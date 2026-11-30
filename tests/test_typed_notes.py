@@ -256,6 +256,25 @@ async def test_unread_opening_and_opening_task_are_not_new_note_evidence(store, 
     assert router.prompts == [] and store.get(notes.KEY) == {}
 
 
+@pytest.mark.asyncio
+async def test_current_program_requirements_never_publish_as_assistant_rules(config, store, monkeypatch):
+    said = "if one download fails, i want that file retried instead of cancelling the batch"
+    source = {"id": "retry", "session": "code", "item": 2, "source": "user", "text": said, "lesson": said, "revision": 1}
+    items = [{"kind": "user", "content": "Write download_many(urls) using an async worker pool."},
+             {"kind": "action", "text": "Here is download_many; a failed download cancels the worker pool."},
+             {"kind": "user", "content": said}]
+    monkeypatch.setattr(notes.timeline, "sessions", lambda db: {"code": [1]})
+    monkeypatch.setattr(notes.reading, "signals", lambda store: [source])
+    monkeypatch.setattr(notes.reading, "load_session", lambda *args: ([], items))
+    router = Router([interpretation(kind="procedure", text="Retry failed downloads individually rather than cancelling the batch.",
+                                    scope="asynchronous download workflows", evidence="i want that file retried"),
+                     {"about": "artifact"}])
+    router.think = set()
+    assert await notes.prepare(store, router)
+    quick.quick_dream(store, config)
+    assert quick.active(store) == []
+
+
 def test_equivalent_recurring_scopes_keep_newest_operational_wording(config, store):
     first = interpretation(kind="procedure", durability="recurring", scope="questions answered from supplied notes",
                            text="State explicitly when the supplied notes do not contain the answer.", _same="a")
