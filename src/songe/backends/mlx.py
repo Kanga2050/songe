@@ -15,11 +15,20 @@ from ..sleep.prompts import (
     ending_tokens,
     lesson_tokens,
     paired_prompts,
+    positive_target_end_mask,
     response_positions,
 )
 from ..steps import tool_outcome
 from ..storage import private_dir, write_json
 from .objective import divergence, view_key
+
+
+def target_loss(mx, nn, logits, target, keep=None):
+    """The same target mean and label mask as the Torch backend."""
+    if keep is None:
+        return nn.losses.cross_entropy(logits, target, reduction="mean")
+    terms = nn.losses.cross_entropy(logits, target, reduction="none")
+    return mx.mean(terms * keep)
 
 
 class Backend:
@@ -520,8 +529,9 @@ class Backend:
         # divergence wherever the answer goes on (prompts.answer_goes_on).
         ends = ending_tokens(self.tokenizer, step) if forced else []
         goes_on = answer_goes_on(self.tokenizer, step, y) if ends else []
+        kept = positive_target_end_mask(step, y, ends, config.forced_target_end_loss) if forced else None
 
-        def head_divergence(hidden, teacher, target, going):
+        def head_divergence(hidden, teacher, target, going, keep):
             student = self.head(hidden)
             matched = student
             if ends:
@@ -546,7 +556,7 @@ class Backend:
             # Along the teacher's own answer the answer itself is a target too
             # (forced_target_loss).
             logits = student.reshape(-1, student.shape[-1]).astype(mx.float32)
-            return value + self.nn.losses.cross_entropy(logits, target, reduction="mean")
+            return value + target_loss(mx, self.nn, logits, target, keep if kept is not None else None)
 
         checkpointed = mx.checkpoint(head_divergence)
 
@@ -555,7 +565,8 @@ class Backend:
             total = 0.0
             for (s, e), teacher in zip(spans, teacher_logits, strict=True):
                 going = mx.array(goes_on[s:e] if goes_on else [False] * (e - s))
-                total = total + checkpointed(states[:, s:e], teacher, mx.array(y[s:e]), going) * (
+                keep = mx.array(kept[s:e] if kept is not None else [True] * (e - s))
+                total = total + checkpointed(states[:, s:e], teacher, mx.array(y[s:e]), going, keep) * (
                     (e - s) / len(y)
                 )
             return total
