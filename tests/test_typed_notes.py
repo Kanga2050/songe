@@ -142,6 +142,8 @@ async def test_ten_tool_steps_reuse_one_user_turn_decision(store):
     pins = LessonPins()
     router = Router([{"applies": [1]}, {"applies": []}])
     messages, tools = agent_request()
+    # Isolate the tool-loop regression from the long-context regression.
+    messages[0]["content"] = "You are the Songe coding agent. Working directory: /work/songe"
     original = json.dumps(messages)
     assert lesson["text"] in await pins.selected_for(store, messages, router, "agent", tools)
     assert json.dumps(messages) == original
