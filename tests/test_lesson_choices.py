@@ -191,3 +191,92 @@ async def test_a_short_pause_reads_and_a_running_deep_dream_holds_reading_and_qu
     monkeypatch.setattr(scheduler, "deep_underway", lambda requested=None: True)
     await scheduler.tick()
     assert calls == []
+
+
+# ---- Review fixes ----
+
+def night(store, model_id, status):
+    with store.connect() as db:
+        db.execute("INSERT INTO nights(created,status,phase,record,model_id) VALUES (0,?,'distill','{}',?)",
+                   (status, model_id))
+
+
+def test_an_edit_holds_for_later_corrections_and_keeps_the_lesson_together(config, store):
+    """The edit is the whole lesson's wording, also for a correction that
+    joins it later in the old wording; and the lesson keeps clustering on its
+    read wording, so the prompt and Deep Dream agree on what it is."""
+    two_lessons(store)
+    mine = "Commits: type: subject, at most 50 characters, then a body."
+    lessons.edit(store, "c1", mine)
+    add_signal(store, "c3", COMMITS, exchanges={"4": 4}, session="s4")  # later, old wording
+    written = {s["id"]: s for s in practice.lesson_signals(store)}
+    assert {written[i]["lesson"] for i in ("c1", "c2", "c3")} == {mine}
+    listed = [lesson for lesson in lessons.deep_lessons(store)["lessons"] if lesson["text"] == mine]
+    assert len(listed) == 1 and listed[0]["corrections"] == 3
+    # Turned off by its edited form, the later joiner stays out too.
+    lessons.set_off(store, listed[0]["id"], True)
+    assert {s["id"] for s in practice.lesson_signals(store)} == {"r1"}
+
+
+def test_edits_hold_what_a_prompt_lesson_holds(config, store):
+    two_lessons(store)
+    with pytest.raises(ValueError):
+        lessons.edit(store, "c1", "x" * (quick.LESSON_CHARS + 1))
+    assert lessons.TEXT == quick.LESSON_CHARS
+
+
+def test_scenes_of_a_reworded_lesson_wait_while_a_deep_dream_is_under_way(config, store):
+    two_lessons(store)
+    scene(store, "c1")
+    night(store, store.model_id, "interrupted")  # paused partway: it trains on these scenes when it resumes
+    lessons.edit(store, "c1", "Use commits.")
+    assert len(practice.practice(store)) == 1 and lessons.choices(store)["rewrite"] == ["c1", "c2"]
+    with store.connect() as db:
+        db.execute("UPDATE nights SET status='done'")
+    assert lessons.flush_rewrites(store) == 1
+    assert practice.practice(store) == [] and lessons.choices(store)["rewrite"] == []
+
+
+def test_an_off_prompt_lesson_stays_listed_to_turn_on_again(config, store):
+    # A preference with no logged step: in the prompt, never practised.
+    add_signal(store, "p1", "Use pnpm for packages, never npm.")
+    quick.quick_dream(store, config)
+    lesson = quick.active(store)[0]
+    assert lessons.deep_lessons(store)["lessons"] == []
+    lessons.set_off(store, lesson["id"], True)
+    (listed,) = lessons.deep_lessons(store)["lessons"]
+    assert listed["off"] is True and listed["id"] == "p1"
+    lessons.set_off(store, listed["id"], False)
+    quick.quick_dream(store, config)
+    assert quick.active(store)[0]["text"] == lesson["text"]
+
+
+async def test_read_first_only_reads(config, store, monkeypatch):
+    from songe.models import registry
+
+    registry.migrate(config, store)
+    registry.observe(config, store, "learner")
+    scheduler, calls = dream_scheduler(config, store, monkeypatch)
+    from songe.reading import store as reading_store
+
+    monkeypatch.setattr(reading_store, "pending", lambda learner, *a: ["x", "y"])
+    monkeypatch.setattr(scheduler, "platform", SimpleNamespace(memory=lambda: SimpleNamespace(pressure="normal")))
+    assert await scheduler.read_lessons_now("learner") == (2, "")
+    await scheduler.dream_task
+    assert calls == [{"force": True, "only": "learner"}]  # no practice: lessons can still change
+
+
+def test_a_stale_night_of_a_model_off_holds_nothing(config, store, monkeypatch):
+    from songe.models import registry
+
+    registry.migrate(config, store)
+    registry.observe(config, store, "learner")
+    registry.observe(config, store, "other")
+    registry.set_learning(store, "other", "off")
+    scheduler, _ = dream_scheduler(config, store, monkeypatch)
+    scheduler.process = None
+    store.set("requested_sleep", False)
+    night(store, store.scoped("other").model_id, "interrupted")
+    assert scheduler.deep_underway() is False
+    night(store, store.scoped("learner").model_id, "interrupted")
+    assert scheduler.deep_underway() is True

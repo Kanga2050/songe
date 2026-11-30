@@ -87,8 +87,17 @@ function noticeView() {
       onclick: () => { notice = null; clearTimeout(noticeTimer); render(); }}, '×'));
 }
 const failed = r => fill(W.request_failed, {status: r.status});
-async function control(action, payload) {
-  if (busy) return;
+// One control at a time, in order: a press made while another is still on
+// its way waits for it instead of being dropped (a Start Deep Dream, or the
+// countdown's own start, must never vanish; quick checkbox toggles keep
+// their order).
+let queue = Promise.resolve();
+function control(action, payload) {
+  const run = queue.then(() => send(action, payload));
+  queue = run.catch(() => {});
+  return run;
+}
+async function send(action, payload) {
   busy = true;
   try {
     const r = await fetch('/api/control', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({action, ...payload})});
@@ -313,17 +322,21 @@ function preferenceList(lessons, model) {
 // ---- Lessons: the user's wording, on and off ----
 let editing = null;           // id of the lesson being reworded
 let draft = '';               // its text as typed (kept across polls)
-function startEditing(l) { stopCountdown(); editing = l.id; draft = l.text; render(); }
+let focusEditor = false;      // focus the box once, when it opens
+const LESSON_CHARS = 300;     // what a lesson in the prompt holds (lessons.TEXT)
+function startEditing(l) { stopCountdown(); editing = l.id; draft = l.text.slice(0, LESSON_CHARS); focusEditor = true; render(); }
 function lessonEditor(model, l) {
-  const box = el('textarea', {class: 'lesson-edit', rows: '3', maxlength: '600', 'aria-label': W.lesson_edit_label});
+  const box = el('textarea', {class: 'lesson-edit', rows: '3', maxlength: String(LESSON_CHARS), 'aria-label': W.lesson_edit_label});
   box.value = draft;
   box.addEventListener('input', () => { draft = box.value; });
-  setTimeout(() => box.focus(), 0);
+  // Only when it opens: a poll redraws the page, and focusing on every
+  // redraw pulled the caret back from wherever the viewer had moved on.
+  if (focusEditor) { focusEditor = false; setTimeout(() => box.focus(), 0); }
   const save = () => { const text = draft.trim(); editing = null; if (text && text !== l.text) control('edit_lesson', {model, id: l.id, text}); else render(); };
   return el('li', {class: 'lesson-editing'}, box, el('span', {class: 'edit-actions'},
     el('button', {type: 'button', class: 'small-primary', onclick: save}, W.lesson_save),
     el('button', {type: 'button', class: 'text-action', onclick: () => { editing = null; render(); }}, W.lesson_cancel)),
-    el('p', {class: 'muted'}, W.lesson_edit_about));
+    el('p', {class: 'muted'}, fill(W.lesson_edit_about, {chars: LESSON_CHARS})));
 }
 const evidence = l => fill(W.lesson_evidence, {corrections: plural(l.corrections, 'corrections'), conversations: plural(l.conversations, 'conversations')});
 // A Deep Dream lesson: its label and evidence; with `pick`, a checkbox (off
@@ -341,19 +354,28 @@ function deepLessonItem(model, l, pick) {
 // ---- The Deep Dream panel: what it trains, before it starts ----
 let deepPanel = null;         // model id whose Deep Dream panel is open
 let deepPick = false;         // the panel shows checkboxes and wording
-let countdown = null;         // {model, start, timer}: starting on its own
+let countdown = null;         // {model, start, timer, lessons}: starting on its own
+let panelShown = null;        // model id whose panel the last render drew
 const COUNTDOWN_MS = 3000;
 function stopCountdown() { if (countdown) { clearTimeout(countdown.timer); countdown = null; } }
 function openDeep(id) {
   deepPanel = id; deepPick = false; editing = null; stopCountdown();
   if (last?.status?.settings?.deep_auto_start) {
-    countdown = {model: id, start: Date.now(), timer: setTimeout(() => {
+    countdown = {model: id, start: Date.now(), lessons: last?.models?.[id]?.deep_lessons?.on, timer: setTimeout(() => {
       const model = countdown?.model;
       countdown = null;
-      if (model && deepPanel === model) startDeep(model);
+      // Only what the viewer is looking at: the panel still drawn (no Quick
+      // Dream, pause or other Dream took the button meanwhile).
+      if (model && deepPanel === model && panelShown === model) startDeep(model);
     }, COUNTDOWN_MS)};
   }
   render();
+}
+// A countdown runs only while its panel is drawn and shows what it started
+// with: a Dream starting, a pause, or the lessons changing stops it.
+function keepCountdown(id, ml, mode) {
+  if (countdown?.model !== id) return;
+  if (mode !== 'dream' || deepPanel !== id || ml?.deep_lessons?.on !== countdown.lessons) stopCountdown();
 }
 function closeDeep() { stopCountdown(); deepPanel = null; editing = null; render(); }
 // A started Deep Dream says what it does (or why it cannot) like a press did.
@@ -729,6 +751,9 @@ function modelView(id, ml, inv, paused = false) {
         el('span', {class: 'kind-title'}, W.dream_kinds[kind].title, el('span', {class: 'kind-time'}, ` · ${W.dream_kinds[kind].time}`)),
         el('span', {class: 'kind-about'}, W.dream_kinds[kind].about)))) : null,
     mode === 'dream' && deepPanel === id ? deepPanelView(id, ml) : null);
+  keepCountdown(id, ml, mode);
+  if (panelShown === id && !(mode === 'dream' && deepPanel === id)) panelShown = null;
+  if (mode === 'dream' && deepPanel === id) panelShown = id;
   const running = ml?.current ? 'deep' : ml?.quick_running ? 'quick' : null;
   if (!running && atDashboard.has(id)) { atDashboard.delete(id); rememberDashboard(); }
   const away = Boolean(running) && atDashboard.has(id);

@@ -520,7 +520,7 @@
   "lesson_yours": "your words",
   "lesson_edit": "Edit",
   "lesson_edit_label": "The lesson, in your words",
-  "lesson_edit_about": "Your words are used in the prompt and in practice from now on",
+  "lesson_edit_about": "Your words are used in the prompt and in practice from now on · at most {chars} characters",
   "lesson_save": "Save",
   "lesson_cancel": "Cancel",
   "lesson_off": "Turn off",

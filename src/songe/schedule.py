@@ -2057,6 +2057,30 @@ class ModelScheduler(Scheduler):
         )
         return waiting, ""
 
+    async def read_lessons_now(self, model=None):
+        """Read the waiting conversations now, nothing more (the Deep Dream
+        panel's "Read them first"): no practice is written, so the user can
+        still turn lessons off or reword them before the Dream writes it.
+        Returns how many it starts on, and why not when it cannot."""
+        from .models import registry
+        from .reading import store as reading
+
+        waiting = 0
+        for row in registry.entries(self.installation_store):
+            if row["enabled"] and (model is None or row["id"] == model):
+                learner = self.installation_store.scoped(row["id"])
+                waiting += len(await asyncio.to_thread(reading.pending, learner))
+        if not waiting:
+            return 0, ""
+        running = getattr(self, "dream_task", None)
+        if getattr(self, "reading_task", None) or (running and not running.done()):
+            return waiting, ""  # Already reading.
+        sample = await asyncio.to_thread(self.platform.memory)
+        if sample.pressure != "normal":
+            return 0, "memory pressure is high"
+        self.dream_task = asyncio.create_task(self.read_sessions(force=True, only=model))
+        return waiting, ""
+
     async def cancel(self, model):
         """Throw away this model's Dream under way: stop its training child,
         discard its night (running, interrupted or waiting to swap). Its
@@ -3085,6 +3109,11 @@ class ModelScheduler(Scheduler):
         if requested:
             return True
         for row in registry.entries(self.installation_store):
+            # Only a model a Dream can resume (as candidates() picks them): a
+            # stale night of a model turned off or unsupported must not hold
+            # reading and Quick Dreams for every model for good.
+            if not row.get("enabled") or row.get("support") == "unsupported":
+                continue
             scoped = self.installation_store.scoped(row["id"])
             if any(n.get("status") in {"running", "ready", "interrupted"} for n in scoped.nights()):
                 return True

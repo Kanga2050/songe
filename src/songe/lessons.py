@@ -16,22 +16,29 @@ user can
   sometimes the whole rule).
 
 State per learner (store scoped to the model), key "lesson_choices":
-{"off": [signal ids], "edits": {signal id: text}}. Choices are kept by
+{"off": [signal ids], "edits": {signal id: text}, "edited_at": {signal id:
+t}, "rewrite": [signal ids whose scenes wait to be written again]}. An edit
+or off applies to the whole lesson (the cluster), later joiners included
+(grouped). Edits hold at most quick.LESSON_CHARS characters, what a prompt
+lesson holds. Choices are kept by
 signal id: re-reading a session keeps a signal's id when it finds the same
 moment again, so a choice outlives a re-read.
 """
 
+from .quick import LESSON_CHARS
 from .reading import store as reading
 from .reading.rules import SENTENCES
 
 KEY = "lesson_choices"
 LABEL = 160  # characters of a label before it is cut at a sentence or word (a full rule usually fits)
-TEXT = 600  # characters of an edited lesson, at most
+TEXT = LESSON_CHARS  # an edited lesson: what a prompt lesson may hold (quick.LESSON_CHARS)
+UNDERWAY = {"running", "ready", "interrupted"}  # a Deep Dream night not done
 
 
 def choices(store):
     saved = store.get(KEY) or {}
-    return {"off": list(saved.get("off") or []), "edits": dict(saved.get("edits") or {})}
+    return {"off": list(saved.get("off") or []), "edits": dict(saved.get("edits") or {}),
+            "edited_at": dict(saved.get("edited_at") or {}), "rewrite": list(saved.get("rewrite") or [])}
 
 
 def off_ids(store):
@@ -51,44 +58,57 @@ def label(text):
     return text[:LABEL].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
 
 
-def edited(store, signals):
-    """The signals with the user's wording in place of the read lesson (the
-    read one kept as lesson_read)."""
-    edits = choices(store)["edits"]
-    if not edits:
-        return signals
+def grouped(store, signals, have=None):
+    """[(cluster, off)]: `signals` clustered on their read wording (practice.
+    clusters, as quick.admitted groups them for the prompt), then the user's
+    choices applied to each whole cluster. Its newest edit is every member's
+    wording, so a correction that joins the lesson later takes it too; it is
+    off when any member is, so a new correction does not bring it back.
+    Clustering on the edited text instead split a lesson from new corrections
+    in its old wording, and the prompt and Deep Dream disagreed on it."""
+    from .practice.store import clusters
+
+    saved = choices(store)
+    edits, at, off = saved["edits"], saved["edited_at"], set(saved["off"])
     out = []
-    for s in signals:
-        text = edits.get(s["id"])
-        out.append(s if text is None else s | {"lesson": text, "short": label(text), "edited": True,
-                                               "lesson_read": s.get("lesson")})
+    for group in clusters(signals, have):
+        mine = [s["id"] for s in group if s["id"] in edits]
+        if mine:
+            text = edits[max(mine, key=lambda i: at.get(i, 0))]
+            group = [s | {"lesson": text, "short": label(text), "edited": True, "lesson_read": s.get("lesson")}
+                     for s in group]
+        out.append((group, any(s["id"] in off for s in group)))
     return out
 
 
-def is_off(group, off):
-    """A cluster is off when any of its signals is: a new correction that
-    joins a lesson the user turned off does not bring it back."""
-    return any(s["id"] in off for s in group)
+def lesson_groups(store, have=None):
+    """[(cluster, off)] of every lesson the user can see and choose: those a
+    Deep Dream would practise (not trained by an adopted version yet), then
+    any other lesson the user turned off (a prompt lesson whose signals a
+    Deep Dream does not practise), so an off lesson can always be turned on
+    again where it was turned off."""
+    from .practice import store as practice
+
+    trained = set(store.get("trained_signals") or []) | set(store.get("absorbed_signals") or [])
+    groups = grouped(store, [s for s in practice.lesson_pool(store) if s["id"] not in trained], have)
+    listed = {s["id"] for group, _ in groups for s in group}
+    off = off_ids(store)
+    rest = [s for s in reading.signals(store) if s["id"] in off and s["id"] not in listed and s.get("lesson")]
+    return groups + [(group, True) for group, _ in grouped(store, rest, have)]
 
 
 def deep_lessons(store):
     """What a Deep Dream would practise and train, for the Dream panel and the
-    lesson list: the lessons waiting for training (not trained by an adopted
-    version), off ones included and marked, the user's wording applied.
+    lesson list, off ones included and marked, the user's wording applied.
     {"lessons": [{id, text, label, corrections, conversations, off, edited,
     scenes}], "on": n, "unread": conversations not read yet}."""
-    from .practice import store as practice
-
-    trained = set(store.get("trained_signals") or []) | set(store.get("absorbed_signals") or [])
-    off = off_ids(store)
-    signals = [s for s in practice.lesson_signals(store, with_off=True) if s["id"] not in trained]
     with store.connect() as db:
         have = dict(db.execute(
             "SELECT signal_id, COUNT(*) FROM practice WHERE model_id=? AND kept=1 GROUP BY signal_id",
             (store.model_id,),
         ).fetchall())
     lessons = []
-    for group in practice.clusters(signals, have):
+    for group, off in lesson_groups(store, have):
         first = group[0]
         lessons.append({
             "id": first["id"],
@@ -96,7 +116,7 @@ def deep_lessons(store):
             "label": label(first["lesson"]),
             "corrections": len(group),
             "conversations": len({s.get("session") for s in group}),
-            "off": is_off(group, off),
+            "off": off,
             "edited": any(s.get("edited") for s in group),
             "scenes": sum(have.get(s["id"], 0) for s in group),
         })
@@ -107,15 +127,13 @@ def deep_lessons(store):
 
 def members(store, lesson_id):
     """Every signal id of the lesson `lesson_id` names: a prompt lesson's id
-    (quick), or a signal id of a Deep Dream lesson (its whole cluster)."""
+    (quick), or a signal id of a listed lesson (its whole cluster)."""
     from . import quick
-    from .practice import store as practice
 
     for lesson in quick.active(store):
         if lesson["id"] == lesson_id:
             return list(lesson["signals"])
-    signals = practice.lesson_signals(store, with_off=True)
-    for group in practice.clusters(signals):
+    for group, _ in lesson_groups(store):
         ids = [s["id"] for s in group]
         if lesson_id in ids:
             return ids
@@ -140,24 +158,49 @@ def set_off(store, lesson_id, off):
     return len(ids)
 
 
+def underway(store):
+    """A Deep Dream night of this model not done: training on its scenes."""
+    return any(n.get("status") in UNDERWAY for n in store.nights())
+
+
 def edit(store, lesson_id, text):
     """The user's wording for a lesson: used by the prompt and by practice from
-    now on. Its practice scenes are dropped so they are written again from it.
-    Returns the label."""
+    now on. Its practice scenes are written again from it: dropped now, or,
+    while a Deep Dream of this model is training on them (or paused partway),
+    once it is done (flush_rewrites), so the scenes and held-out set do not
+    change under it. Returns the label."""
+    import time
+
     from . import quick
 
     text = " ".join(str(text or "").split())
     if not text:
         raise ValueError("text: the lesson's wording")
     if len(text) > TEXT:
-        raise ValueError(f"text: at most {TEXT} characters")
+        raise ValueError(f"text: at most {TEXT} characters (what a lesson in the prompt holds)")
     ids = members(store, lesson_id)
     current = choices(store)
-    store.set(KEY, current | {"edits": current["edits"] | {i: text for i in ids}})
-    with store.connect() as db:
-        db.execute(
-            f"DELETE FROM practice WHERE model_id=? AND signal_id IN ({','.join('?' * len(ids))})",
-            (store.model_id, *ids),
-        )
+    now = time.time()
+    store.set(KEY, current | {"edits": current["edits"] | {i: text for i in ids},
+                              "edited_at": current["edited_at"] | {i: now for i in ids},
+                              "rewrite": sorted(set(current["rewrite"]) | set(ids))})
+    flush_rewrites(store)
     quick.reword(store, ids, text)
     return label(text)
+
+
+def flush_rewrites(store):
+    """Drop the scenes of reworded lessons, so they are written again from the
+    user's words, once no Deep Dream of this model is under way. Returns how
+    many scenes went."""
+    current = choices(store)
+    ids = current["rewrite"]
+    if not ids or underway(store):
+        return 0
+    with store.connect() as db:
+        gone = db.execute(
+            f"DELETE FROM practice WHERE model_id=? AND signal_id IN ({','.join('?' * len(ids))})",
+            (store.model_id, *ids),
+        ).rowcount
+    store.set(KEY, current | {"rewrite": []})
+    return gone

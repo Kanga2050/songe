@@ -819,14 +819,15 @@ def api_routes(config, store, scheduler=None, *, release=None):
                     )
                     return JSONResponse({"ok": True, "message": "Preference removed · new sessions no longer get it"})
                 elif action == "read":
-                    # Read the waiting conversations now (the Deep Dream
-                    # panel's "Read them first"); training waits for a Dream.
-                    if not hasattr(scheduler, "read_now"):
+                    # Read the waiting conversations now, nothing more (the
+                    # Deep Dream panel's "Read them first"): no practice yet,
+                    # so lessons can still be turned off or reworded.
+                    if not hasattr(scheduler, "read_lessons_now"):
                         return JSONResponse({"error": "Scheduler unavailable"}, 503)
                     from .models.registry import resolve
 
                     model = resolve(store, payload.get("model"))
-                    count, why = await scheduler.read_now(model)
+                    count, why = await scheduler.read_lessons_now(model)
                     return JSONResponse({"ok": True, "message": f"Can't read now · {why}" if why
                                          else f"Reading {count} conversation{'s' if count != 1 else ''}"
                                          if count else "Nothing left to read"})
