@@ -75,9 +75,9 @@ def test_cached_rows_are_not_resampled_and_batch_fallback_samples_only_missing_r
     assert not any(r["sampled_now"] for r in again)
     # Tokens and scoring inputs survive the cache; only this check's
     # provenance changes, so an old answer cannot replace current health.
-    without_provenance = lambda rows: [
-        {k: v for k, v in row.items() if k != "sampled_now"} for row in rows
-    ]
+    def without_provenance(rows):
+        return [{k: v for k, v in row.items() if k != "sampled_now"} for row in rows]
+
     assert without_provenance(again) == without_provenance(first)
 
 
