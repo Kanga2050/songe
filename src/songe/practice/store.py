@@ -214,7 +214,7 @@ async def write_one(store, reader, signal, variant, request, items, lessons, wor
         tools=P.tools_section(request.get("tools"), tools),
         examples=json.dumps(P.TEMPLATE),
     )
-    scene = await reader.ask(prompt, P.DREAM_SCHEMA, "dream", temperature=0.8, max_tokens=4000)
+    scene = await reader.ask(prompt, P.scene_schema(request.get("tools"), tools), "dream", temperature=0.8, max_tokens=4000)
     row = {
         "id": f"{signal['id']}#v{variant}",
         "signal_id": signal["id"],
