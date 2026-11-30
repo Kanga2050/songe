@@ -37,17 +37,21 @@ async def replay(args):
             json.dumps({"result": result, "notes": published, "interpretations": store.get(notes.KEY)},
                        ensure_ascii=False, indent=2), encoding="utf-8",
         )
-        # Probe JSON: [{id, messages, tools?, seed?, temperature?, max_tokens?}].
+        # Probe JSON: [{id, messages, session_id?, tools?, seed?, temperature?, max_tokens?}].
+        # Tool continuations share session_id and retain their user history.
         # These are requests only, never inserted into the recorded store.
         rows = []
+        turns = notes.TurnCache()
         probes = json.loads(args.probes.read_text(encoding="utf-8")) if args.probes else []
         for probe in probes:
-            selected = await notes.select(published, probe["messages"], reader, probe.get("tools"))
+            calls, seconds, hits = reader.calls, reader.seconds, turns.hits
+            selected = await notes.select(published, probe["messages"], reader, probe.get("tools"), cache=turns,
+                                          namespace=probe.get("session_id", probe["id"]))
             if getattr(reader, "errors", 0):
                 raise RuntimeError("Scope selection failed; no valid probe result")
             from songe.proxy import with_lessons
 
-            body = {k: v for k, v in probe.items() if k != "id"}
+            body = {k: v for k, v in probe.items() if k not in {"id", "session_id"}}
             body.update(model=args.model, stream=False)
             if selected:
                 body["messages"] = with_lessons(body["messages"], quick.block(selected))
@@ -55,7 +59,8 @@ async def replay(args):
             response.raise_for_status()
             message = response.json()["choices"][0]["message"]
             rows.append({"id": probe["id"], "message": message, "words": len((message.get("content") or "").split()),
-                         "selected": [note["id"] for note in selected]})
+                         "selected": [note["id"] for note in selected], "routing_calls": reader.calls - calls,
+                         "routing_seconds": reader.seconds - seconds, "turn_cache_hit": turns.hits - hits})
         (args.output / "probes.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps({"notes": len(published), "probes": len(rows), "output": str(args.output)}))
     finally:
