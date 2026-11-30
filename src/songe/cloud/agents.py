@@ -74,16 +74,34 @@ def label(provider: str) -> str:
 # Where these CLIs install, besides PATH ("~" is the user's home).
 INSTALL_DIRS = ("~/.local/bin", "~/.claude/local", "~/.claude/bin", "/opt/homebrew/bin", "/usr/local/bin",
                 "~/.npm-global/bin", "~/.bun/bin", "~/.volta/bin")
+# Windows: npm's global folder and the user's own programs.
+WINDOWS_DIRS = ("%APPDATA%\\npm", "%LOCALAPPDATA%\\Programs\\claude", "%LOCALAPPDATA%\\Microsoft\\WindowsApps")
 SHELL_TIMEOUT = 5
+WINDOWS = os.name == "nt"
+
+
+def _extensions() -> list[str]:
+    return [e.lower() for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
 
 
 def _executable(path) -> bool:
-    return bool(path) and os.path.isfile(path) and os.access(path, os.X_OK)
+    if not path or not os.path.isfile(path):
+        return False
+    if WINDOWS:  # runnable by its extension (claude.cmd, codex.exe)
+        return os.path.splitext(path)[1].lower() in _extensions()
+    return os.access(path, os.X_OK)
+
+
+def _names(command: str) -> list[str]:
+    """The file names a command may have here: claude, or claude.exe / claude.cmd on Windows."""
+    return [command + e for e in _extensions()] if WINDOWS else [command]
 
 
 def install_dirs(provider: str) -> list[str]:
     """The usual install places for an agent CLI, newest nvm node included."""
     dirs = [os.path.expanduser(d) for d in INSTALL_DIRS]
+    if WINDOWS:
+        dirs += [os.path.expandvars(d) for d in WINDOWS_DIRS if "%" not in os.path.expandvars(d)]
     nvm = sorted(Path(os.path.expanduser("~/.nvm/versions/node")).glob("*/bin"),
                  key=lambda p: [int(x) if x.isdigit() else 0 for x in p.parent.name.lstrip("v").split(".")])
     if nvm:
@@ -96,7 +114,7 @@ def install_dirs(provider: str) -> list[str]:
 def _login_shell(command: str) -> str:
     """Where the user's login shell finds a command ('' if it doesn't)."""
     shell = os.environ.get("SHELL") or ("/bin/zsh" if os.path.exists("/bin/zsh") else "")
-    if not shell:
+    if not shell or WINDOWS:
         return ""
     try:
         done = subprocess.run([shell, "-lc", f"command -v {command}"], capture_output=True, text=True,
@@ -117,9 +135,10 @@ def locate(provider: str, remembered: str = "") -> str:
     if found:
         return os.path.abspath(found)
     for folder in install_dirs(provider):
-        candidate = os.path.join(folder, command)
-        if _executable(candidate):
-            return candidate
+        for name in _names(command):
+            candidate = os.path.join(folder, name)
+            if _executable(candidate):
+                return candidate
     return _login_shell(command)
 
 

@@ -13,6 +13,9 @@ from songe import cloud
 from songe.cloud import agents, ledger
 from songe.wording import CODEX_FILE_ACCESS, cloud_disclaimer
 
+WINDOWS = os.name == "nt"
+# The fakes' file names: a #! script here, a .cmd shim running it on Windows.
+EXE = ".cmd" if WINDOWS else ""
 FAKE = r'''#!{python}
 import json, os, sys, time
 from pathlib import Path
@@ -72,17 +75,21 @@ def fakes(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name, version in (("claude", "2.1.332 (Claude Code)"), ("codex", "codex-cli 0.172.0")):
-        path = bin_dir / name
-        path.write_text(FAKE.format(python=sys.executable, name=name, version=version))
-        path.chmod(0o755)
+        script = (tmp_path / f"fake_{name}.py") if WINDOWS else (bin_dir / name)
+        script.write_text(FAKE.format(python=sys.executable, name=name, version=version))
+        script.chmod(0o755)
+        if WINDOWS:
+            (bin_dir / f"{name}.cmd").write_text(f'@"{sys.executable}" "{script}" %*\r\n')
     log = tmp_path / "calls.jsonl"
     # Only the fakes and the system: never a real claude or codex on this machine's PATH.
-    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + "/usr/bin:/bin")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), "/usr/bin", "/bin"]))
     # This machine's own installs stay out of reach: a home of its own, no
     # system install places, no login shell.
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("SHELL", str(tmp_path / "no-shell"))
     monkeypatch.setattr(agents, "INSTALL_DIRS", ("~/.local/bin", "~/.npm-global/bin"))
+    monkeypatch.setattr(agents, "WINDOWS_DIRS", ())
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # expanduser on Windows
     monkeypatch.setenv("FAKE_LOG", str(log))
     monkeypatch.setenv("FAKE_MODE", "ok")
     agents._found.clear()
@@ -313,7 +320,7 @@ def test_an_overloaded_or_odd_failure_fails_only_that_call(store, fakes, monkeyp
 
 def test_a_cli_gone_missing_is_not_counted_and_turns_it_off(store, fakes, monkeypatch, tmp_path):
     turn_on(store)
-    (tmp_path / "bin" / "claude").unlink()
+    (tmp_path / "bin" / f"claude{EXE}").unlink()
     agents._found.clear()
     with pytest.raises(cloud.Unavailable, match="not installed"):
         cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
@@ -353,16 +360,16 @@ def _moved(tmp_path, folder):
     """The fake claude moved from PATH into `folder` (under the fake home)."""
     target = tmp_path / "home" / folder
     target.mkdir(parents=True, exist_ok=True)
-    (tmp_path / "bin" / "claude").rename(target / "claude")
+    (tmp_path / "bin" / f"claude{EXE}").rename(target / f"claude{EXE}")
     agents._found.clear()
-    return target / "claude"
+    return target / f"claude{EXE}"
 
 
 def test_a_service_with_a_bare_path_still_finds_and_remembers_it(store, fakes, monkeypatch, tmp_path):
     """Under launchd PATH is /usr/bin:/bin: the CLI is found where it
     installs, remembered, and run with its own folder on PATH."""
     moved = _moved(tmp_path, ".local/bin")
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("PATH", os.pathsep.join(["/usr/bin", "/bin"]))
     settings, found = turn_on(store)
     assert found.ok and settings.agent_path == str(moved)
     assert {a["id"]: a for a in cloud.details(store)["agents"]}["claude-code"]["path"] == str(moved)
@@ -370,16 +377,18 @@ def test_a_service_with_a_bare_path_still_finds_and_remembers_it(store, fakes, m
     env = agents.child_env(str(moved))
     assert env["PATH"].split(os.pathsep)[0] == str(moved.parent)
     assert "/usr/bin" in env["PATH"].split(os.pathsep)
-    monkeypatch.delenv("USER", raising=False)
-    assert agents.child_env(str(moved))["USER"]  # the keychain login is found by it
+    if not WINDOWS:
+        monkeypatch.delenv("USER", raising=False)
+        assert agents.child_env(str(moved))["USER"]  # the keychain login is found by it
     monkeypatch.setattr(agents, "install_dirs", lambda provider: [])
     agents._found.clear()
     assert cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge").text
 
 
+@pytest.mark.skipif(WINDOWS, reason="no login shell is asked on Windows")
 def test_the_login_shell_is_asked_last(store, fakes, monkeypatch, tmp_path):
     moved = _moved(tmp_path, "somewhere/else")
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("PATH", os.pathsep.join(["/usr/bin", "/bin"]))
     shell = tmp_path / "fake-shell"
     shell.write_text(f"#!/bin/sh\necho 'motd line'\necho {moved}\n")
     shell.chmod(0o755)
