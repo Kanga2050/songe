@@ -24,7 +24,7 @@ mode = os.environ.get("FAKE_MODE", "ok")
 if "--version" in argv:
     print("{version}")
     sys.exit(0)
-with open(os.environ["FAKE_LOG"], "a") as log:
+with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps({{"argv": argv, "cwd": os.getcwd(), "files": os.listdir("."), "stdin": prompt}}) + "\n")
 if mode == "slow":
     time.sleep(5)
@@ -76,7 +76,7 @@ def fakes(tmp_path, monkeypatch):
     bin_dir.mkdir()
     for name, version in (("claude", "2.1.332 (Claude Code)"), ("codex", "codex-cli 0.172.0")):
         script = (tmp_path / f"fake_{name}.py") if WINDOWS else (bin_dir / name)
-        script.write_text(FAKE.format(python=sys.executable, name=name, version=version))
+        script.write_text(FAKE.format(python=sys.executable, name=name, version=version), encoding="utf-8")
         script.chmod(0o755)
         if WINDOWS:
             (bin_dir / f"{name}.cmd").write_text(f'@"{sys.executable}" "{script}" %*\r\n')
@@ -95,7 +95,7 @@ def fakes(tmp_path, monkeypatch):
     agents._found.clear()
 
     def calls():
-        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
     return calls
 
