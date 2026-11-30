@@ -351,7 +351,7 @@ function deepLessonItem(model, l, pick) {
     el('div', {class: 'lesson-main'},
       el('span', {class: 'lesson-text', title: l.text}, l.text),
       el('span', {class: 'muted evidence'}, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}`)),
-    pick ? el('button', {type: 'button', class: 'text-action', onclick: () => startEditing(l)}, W.lesson_edit) : null);
+    pick ? el('button', {type: 'button', class: 'text-action lesson-edit-link', onclick: () => startEditing(l)}, W.lesson_edit) : null);
 }
 
 // ---- The Deep Dream panel: what it trains, before it starts ----
@@ -415,7 +415,7 @@ function deepPanelView(id, ml) {
       : el('p', {class: 'empty'}, W.deep_none),
     start,
     el('div', {class: 'deep-foot'},
-      el('button', {type: 'button', class: 'text-action', onclick: e => { e.stopPropagation(); stopCountdown(); deepPick = !deepPick; editing = null; render(); }},
+      el('button', {type: 'button', class: 'deep-edit', onclick: e => { e.stopPropagation(); stopCountdown(); deepPick = !deepPick; editing = null; render(); }},
         deepPick ? W.deep_pick_done : fill(W.deep_pick, {off: d.lessons.length - d.on ? fill(W.deep_off_count, {n: d.lessons.length - d.on}) : ''})),
       el('label', {class: 'deep-auto'}, auto, ` ${W.deep_auto_start}`)));
   if (focusPanel) { focusPanel = false; setTimeout(() => dialog.focus(), 0); }
