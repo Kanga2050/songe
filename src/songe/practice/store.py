@@ -348,7 +348,7 @@ def answered(store, signal):
     return timeline.text(message.get("content")).strip()
 
 
-async def like_messages(reader, request, count, answer="", written=(), lesson=""):
+async def like_messages(reader, request, count, answer="", written=()):
     """`count` new user messages of the same kind as the one a plain chat's
     lesson came from, asked for twelve at a time (fewer when the model wrote
     fewer). With the answer the feedback was about, the writer sees it too.
@@ -366,7 +366,7 @@ async def like_messages(reader, request, count, answer="", written=(), lesson=""
         if contextual:
             raw = asked(request)
             said = raw if len(raw) <= 4000 else raw[:2500] + " … " + raw[-1500:]
-            prompt = P.CONTEXT_LIKE.format(asked=said, lesson=lesson, count=n)
+            prompt = P.CONTEXT_LIKE.format(asked=said, count=n)
         else:
             prompt = (
                 P.LIKE_ANSWER.format(asked=said, answer=answer[:1200], count=n)
@@ -420,6 +420,10 @@ async def write_like(store, reader, signal, variant, request, items, lessons, te
         )
         if row["context_mode"] == "inline" and not has_source_context(text):
             row["problems"] = ["source context missing from the new request"]
+        if row["context_mode"] == "inline":
+            question = re.search(r"(?ims)^\s*question\s*:(.*)", text)
+            if question and re.search(r"(?i)\((?:from|source)\s*:", question[1]):
+                row["problems"].append("source citation included in the question")
     else:
         row["problems"] = [row["scene"]["error"]]
     row["checks"], row["drop"], row["why"] = await check(
@@ -514,7 +518,6 @@ async def write_round(store, reader, todo, lessons, deadline):
                         reader, request, len(variants),
                         await asyncio.to_thread(answered, store, signal),
                         await asyncio.to_thread(written_requests, store, signal["id"], variants),
-                        signal["lesson"],
                     )
                     break
                 except Stopped:

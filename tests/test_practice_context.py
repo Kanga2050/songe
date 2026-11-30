@@ -56,11 +56,11 @@ def setup(store, monkeypatch):
 
 def test_source_dependent_messages_include_new_evidence_and_use_smaller_batches():
     writer = ContextWriter()
-    rows = asyncio.run(practice.like_messages(writer, request(), 6, lesson=SIGNAL["lesson"]))
+    rows = asyncio.run(practice.like_messages(writer, request(), 6))
     assert len(rows) == 6 and all(practice.has_source_context(t) for t in rows)
     prompts = [p for name,p,_ in writer.asks if name == "dream"]
     assert len(prompts) == 2 and "Write 4 new messages" in prompts[0] and "Write 2 new messages" in prompts[1]
-    assert SIGNAL["lesson"] in prompts[0] and "invented source excerpt" in prompts[0]
+    assert SIGNAL["lesson"] not in prompts[0] and "invented source excerpt" in prompts[0]
     assert "Do not copy real source facts" in prompts[0] and "same language" in prompts[0]
 
 
@@ -86,6 +86,17 @@ def test_a_complete_source_scene_keeps_the_teacher_answer_from_its_own_facts(sto
     assert "museum - room 7" in row["teacher_answer"]["content"]
     assert "museum - room 0" not in row["teacher_answer"]["content"]
     assert row["messages"][0] == request()["messages"][0]
+
+
+def test_a_source_citation_in_the_question_is_rejected_before_teaching(store):
+    class NoCalls:
+        async def reply(self, *args, **kwargs):
+            raise AssertionError("The question already contains the citation to be learned")
+
+    row = asyncio.run(practice.write_like(store, NoCalls(), SIGNAL, 1, request(), [], [],
+                                         message(7) + " (from: museum - room 7)"))
+    assert row["drop"] == "built" and row["checks"]["built"] is False
+    assert "source citation included in the question" in row["problems"]
 
 
 def test_retired_legacy_attempts_get_one_bounded_retry_without_reusing_ids(store, monkeypatch):

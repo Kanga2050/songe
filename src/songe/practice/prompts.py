@@ -122,9 +122,8 @@ NO_TOOLS = """The agent has no tools: it can only answer in text. Leave files an
 
 
 # A plain chat's practice: new messages of the same kind as the one the user
-# sent before their feedback. The ordinary writer never sees the lesson.
-# Source-dependent messages also show the lesson to choose evidence that
-# makes it relevant; their prompt forbids putting it in the new question. (Live, Qwen3.5-4B, three-message scenes:
+# sent before their feedback. The writer never sees the lesson, so the
+# generated question cannot repeat it. (Live, Qwen3.5-4B, three-message scenes:
 # of 92 kept ones the model followed the lesson on 38 with no note, mostly
 # because the scene's user said it again, "... but remember to use pnpm
 # instead of npm". There is nothing to learn from a scene like that.)
@@ -169,12 +168,9 @@ Answer with JSON only: {{"messages": ["...", "..."]}}"""
 CONTEXT_LIKE = """A user sent this message, including source material and a question:
 {asked}
 
-Their feedback on an earlier answer:
-{lesson}
-
 Write {count} new messages with the same source-and-question structure. Each must include its own invented source excerpt (a new title and new concrete facts) AND a question about it. Do not write questions about documents the assistant cannot see. Use the same language as the original question; the excerpt can keep its original language. Different subjects, names, titles and facts from the original and from each other. Do not copy real source facts.
 
-Make the feedback relevant to the answer, without stating it in the user's message. For a source citation lesson, include information needed to answer. For an uncertainty lesson, include related information but leave out a detail the question asks; do not tell the assistant the answer is missing. Questions should sound like real short requests. A full message, including its excerpt, should be at most 220 words.
+About half the questions should be fully answerable from their excerpts. For the others, give related information but leave out a detail the question asks; do not tell the assistant the detail is missing. Questions should sound like real short requests. Put source titles in the excerpt's heading, never as a citation after the question. Do not add response-format instructions or an answer to the question. A full message, including its excerpt, should be at most 220 words.
 
 Answer with JSON only: {{"messages": ["...", "..."]}}"""
 
