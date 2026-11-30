@@ -1253,6 +1253,7 @@ async function cloudSetup(enabling, details = null) {
       if (agent || s.kind === 'agent') typed.value = saved ? (s.model || '') : '';
       if (agent) budgetCalls.value = String(saved ? s.budget_calls : (chosen?.calls ?? 200));
       shown = provider.value;
+      resultLine.textContent = saved && s.last_test?.message ? `${s.last_test.ok ? '✓' : '✗'} ${s.last_test.message}` : '';  // the last test was of another provider
     }
     acceptNote.textContent = needsAccept() ? fill(C.agent_accept, {name: chosen?.label || ''}) : '';
     acceptNote.hidden = !acceptNote.textContent;
