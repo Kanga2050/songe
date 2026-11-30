@@ -1111,7 +1111,7 @@ async function refresh() {
 }
 window.refresh = refresh;
 
-// ---- Learn with a cloud model (optional, off by default) ----
+// ---- Frontier distillation: Dreams learn with a cloud model (optional, off by default) ----
 // One row in the rail: a switch, Configure, and "What's sent?". Turning it
 // on: the disclaimer first, then setup if anything is missing, then the
 // service's probe; it is on only if the probe passes. The key is write-only:

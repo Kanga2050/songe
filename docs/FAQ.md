@@ -74,8 +74,8 @@ upstream that is not plain HTTP on `localhost`, `127.0.0.1` or `::1`
 (`config.py`, `validate`). Your agent can be any client that speaks the
 OpenAI Chat Completions or Responses API.
 
-`songe cloud on` is separate, optional and off by default (`cloud/`). It
-lets the nightly Dream ask a cloud model you choose (OpenRouter, or another
+Frontier distillation (`songe cloud on`) is separate, optional and off by
+default (`cloud/`). It lets the nightly Dream ask a cloud model you choose (OpenRouter, or another
 provider at an `https://` URL); your agent's own requests never go there.
 Turning it on needs you to accept what is sent, and a test: the model must
 answer two clear judge questions correctly. Everything sent is redacted

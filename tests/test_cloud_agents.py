@@ -329,3 +329,10 @@ def test_two_timeouts_in_a_row_stop_the_night(store, fakes, monkeypatch):
         cloud.complete(store, [{"role": "user", "content": "x"}], purpose="judge")
     state = cloud.available(store)
     assert not state and "timed out twice · stopped for tonight" in state.reason
+
+
+def test_songe_frontier_is_songe_cloud(store, fakes):
+    from songe.cli import parser
+
+    args = parser().parse_args(["frontier", "status"])
+    assert args.action == "status"

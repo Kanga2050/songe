@@ -314,7 +314,7 @@ mark.after { background: color-mix(in srgb, var(--p) 18%, transparent); }
 .lesson-list .remove-lesson { margin-left: .5rem; font-size: .75rem; }
 .undo-quick { margin-right: 1rem; }
 
-/* Learn with a cloud model: a row in the rail, a badge by the wordmark,
+/* Frontier distillation: a row in the rail, a badge by the wordmark,
    and its two dialogs (what is sent; setup). */
 .rail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem .75rem; }
 .cloud-badge { padding: .0625rem .5rem; border-radius: 999px; background: var(--lav); color: var(--p); font-size: .6875rem; font-weight: 500; letter-spacing: .04em; white-space: nowrap; }

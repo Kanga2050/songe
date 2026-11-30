@@ -1,4 +1,5 @@
-"""Learn with a cloud model: optional, off by default.
+"""Frontier distillation: the nightly Dream learns with a cloud model.
+Optional, off by default.
 
 When the user turns it on, the nightly Dream (and only the Dream) may ask a
 cloud model they chose. The agent's own traffic never comes here: the proxy
@@ -198,7 +199,7 @@ def available(store) -> Availability:
     """Whether a Dream may call the cloud model now, and if not, why."""
     settings = load(store)
     if not settings.enabled:
-        return Availability(False, settings.off_reason or "cloud learning is off")
+        return Availability(False, settings.off_reason or "Frontier distillation is off")
     if not accepted(settings):
         return Availability(False, "the description of what is sent changed · accept it again")
     if settings.agent:
@@ -384,7 +385,7 @@ def complete(store, messages, *, purpose, max_tokens=1024, temperature=0.0, drea
             # 180 s each: a Dream must not wait on it call after call.
             _stop_tonight(store, f"{settings.provider_label} timed out twice · stopped for tonight")
         elif exc.auth:
-            _turn_off(store, f"{exc.reason} · cloud learning turned off · songe cloud on to fix")
+            _turn_off(store, f"{exc.reason} · Frontier distillation turned off · songe cloud on to fix")
         raise Unavailable(exc.reason) from exc
 
 
@@ -602,7 +603,7 @@ def test(store) -> ProbeResult:
         current.pricing = result.pricing or current.pricing
     elif result.auth and current.enabled:
         current.enabled = False
-        current.off_reason = f"{result.message} · cloud learning turned off"
+        current.off_reason = f"{result.message} · Frontier distillation turned off"
     save(store, current)
     return result
 

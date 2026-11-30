@@ -109,7 +109,9 @@ def parser():
     ):
         commands.add_parser(name, help=text)
     cloud = commands.add_parser(
-        "cloud", help="Learn with a cloud model (optional) · on|off|status|test"
+        "cloud",
+        aliases=["frontier"],
+        help="Frontier distillation: Dreams learn with a cloud model (optional) · on|off|status|test",
     )
     cloud.add_argument(
         "action", nargs="?", default="status", choices=("on", "off", "status", "test")
@@ -1135,7 +1137,7 @@ def main(argv=None):
                     if waiting
                     else f"Learning requested · {NAME} status"
                 )
-        elif command == "cloud":
+        elif command in ("cloud", "frontier"):
             if not (root / "config.toml").exists():
                 raise ValueError(f"Uninitialized · {NAME} init")
             from .cloud.command import main as cloud_main

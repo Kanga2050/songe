@@ -929,10 +929,10 @@ def flow_line(stage, text):
     return text
 
 
-# Learn with a cloud model (songe.cloud). Raise the version when the
+# Frontier distillation (songe.cloud). Raise the version when the
 # substance changes: everyone who turned it on accepts the new text again.
 CLOUD_DISCLAIMER_VERSION = 2  # 2: practice scenes are sent too (practice/sfd); the judge's real excerpts named
-CLOUD_DISCLAIMER_TITLE = "Learn with a cloud model"
+CLOUD_DISCLAIMER_TITLE = "Frontier distillation"
 # Accepted on its own (CLI --accept-codex-file-access, its own checkbox):
 # shown wherever Codex is chosen.
 CODEX_FILE_ACCESS = (
@@ -1008,25 +1008,25 @@ def context_size(tokens):
 
 
 def cloud_line(cloud):
-    """`songe status`: one line while cloud learning is on (or why Songe
+    """`songe status`: one line while Frontier distillation is on (or why Songe
     turned it off), else None."""
     if not cloud or not cloud.get("enabled"):
         if cloud and cloud.get("off_reason"):
-            return f"Cloud learning off · {cloud['off_reason']}"
+            return f"Frontier distillation off · {cloud['off_reason']}"
         return None
     tonight = cloud.get("tonight") or {}
     if cloud.get("kind") == "agent":
         if cloud.get("limited"):
-            return f"Cloud learning on · {cloud['limited']}"
+            return f"Frontier distillation on · {cloud['limited']}"
         return (
-            f"Cloud learning on · {cloud.get('provider_label')} (your login)"
+            f"Frontier distillation on · {cloud.get('provider_label')} (your login)"
             f" · {tonight.get('calls_counted', 0)} of {cloud.get('budget_calls')} calls tonight"
         )
     spent = money(tonight.get("usd", 0.0)) if tonight.get("cost_known", True) else "cost unknown"
     if tonight.get("estimated") and tonight.get("cost_known", True):
         spent = "≈ " + spent
     return (
-        f"Cloud learning on · {cloud.get('model')} via {cloud.get('provider_label')}"
+        f"Frontier distillation on · {cloud.get('model')} via {cloud.get('provider_label')}"
         f" · {spent} of {money(cloud.get('budget_usd'))} tonight"
     )
 

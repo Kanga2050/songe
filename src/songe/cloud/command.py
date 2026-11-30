@@ -1,4 +1,4 @@
-"""`songe cloud on | off | status | test`.
+"""`songe cloud on | off | status | test`: Frontier distillation.
 
 With --provider claude-code or codex Songe runs that coding-agent CLI with
 the user's own login (cloud/agents.py): no key, a budget in calls per night
@@ -6,7 +6,7 @@ the user's own login (cloud/agents.py): no key, a budget in calls per night
 
 `on` asks, in order: accept what is sent, the provider, the model, the key
 (typed without echo, or SONGE_CLOUD_API_KEY) and the nightly budget; then
-it runs the probe and turns cloud learning on only if the probe passes.
+it runs the probe and turns Frontier distillation on only if the probe passes.
 Every question has a flag for scripts; the key never does (flags end up in
 shell history), so scripts give it through SONGE_CLOUD_API_KEY.
 """
@@ -187,7 +187,7 @@ def turn_on(args, store):
         name = "your endpoint" if provider == "custom" else catalog.provider_label(provider)
         answer = input(f"Send these moments to {name} during Dreams? (y/N) ")
         if answer.strip().lower() not in {"y", "yes"}:
-            result("Nothing changed · cloud learning stays off")
+            result("Nothing changed · Frontier distillation stays off")
             return 0
     changes = {
         "accept_disclaimer": True,
@@ -202,7 +202,7 @@ def turn_on(args, store):
                 error(exc, f"or choose another provider  {NAME} cloud on --provider claude-code")
                 return 1
             if not accepted:
-                result("Nothing changed · cloud learning stays off")
+                result("Nothing changed · Frontier distillation stays off")
                 return 0
             changes["accept_codex_file_access"] = True
         changes["budget_calls"] = choose_budget_calls(args, current, provider, interactive)
@@ -220,7 +220,7 @@ def turn_on(args, store):
     except ValueError as exc:
         error(exc, f"try again  {NAME} cloud on · details  {NAME} cloud status")
         return 1
-    result(f"Cloud learning on · {settings.model or 'default model'} via {settings.provider_label} · {found.message}")
+    result(f"Frontier distillation on · {settings.model or 'default model'} via {settings.provider_label} · {found.message}")
     facts([
         ("Budget", f"{settings.budget_calls} calls a night" if settings.agent else f"${settings.budget_usd:.2f} a night"),
         ("Calls", f"listed in each Dream's record · {NAME} cloud status"),
@@ -298,7 +298,7 @@ def main(args, store):
             from . import forget_key
 
             forget_key(store)
-        result("Cloud learning off · no more calls" + (" · key removed" if args.forget_key else ""))
+        result("Frontier distillation off · no more calls" + (" · key removed" if args.forget_key else ""))
         return 0
     if action == "test":
         with step("Testing the cloud model", "Test finished"):

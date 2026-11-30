@@ -1,4 +1,4 @@
-"""Learn with a cloud model: settings, key storage, redaction, budget, log,
+"""Frontier distillation: settings, key storage, redaction, budget, log,
 probe, API, CLI. No test reaches a real provider or keychain (conftest)."""
 
 import json
@@ -274,7 +274,7 @@ def test_no_environment_variable_turns_it_on(store, monkeypatch, provider):
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     assert cloud.load(store).enabled is False
     state = cloud.available(store)
-    assert not state and state.reason == "cloud learning is off"
+    assert not state and state.reason == "Frontier distillation is off"
     with pytest.raises(cloud.Unavailable):
         cloud.complete(store, [{"role": "user", "content": "hi"}], purpose="note")
     assert provider.requests == []
@@ -684,7 +684,7 @@ def test_cli_on_for_scripts(installed, provider, monkeypatch, capsys):
     monkeypatch.setenv("SONGE_CLOUD_API_KEY", KEY)
     assert cli("cloud", "on", "--accept-disclaimer", "--budget", "2") == 0
     out = capsys.readouterr().out
-    assert "Cloud learning on · anthropic/claude-sonnet-5.5 via OpenRouter · works" in out
+    assert "Frontier distillation on · anthropic/claude-sonnet-5.5 via OpenRouter · works" in out
     assert "home folder" in out  # the disclaimer was shown
     store = Store(installed)
     assert cloud.load(store).enabled and cloud.load(store).budget_usd == 2
@@ -743,7 +743,7 @@ def test_cli_off_status_and_test(installed, provider, monkeypatch, capsys):
     assert cli("cloud", "test") == 0
     assert "works" in capsys.readouterr().out
     assert cli("cloud", "off", "--forget-key") == 0
-    assert "Cloud learning off" in capsys.readouterr().out
+    assert "Frontier distillation off" in capsys.readouterr().out
     assert cloud.load(Store(installed)).enabled is False
     monkeypatch.delenv("SONGE_CLOUD_API_KEY")
     assert keys.load(installed) == ("", "")
@@ -756,11 +756,11 @@ def test_songe_status_shows_cloud_learning_when_on(installed, provider, monkeypa
     capsys.readouterr()
     assert cli() == 0
     out = capsys.readouterr().out
-    assert "Cloud learning on · anthropic/claude-sonnet-5.5 via OpenRouter" in out
+    assert "Frontier distillation on · anthropic/claude-sonnet-5.5 via OpenRouter" in out
     cli("cloud", "off")
     capsys.readouterr()
     cli()
-    assert "Cloud learning" not in capsys.readouterr().out
+    assert "Frontier distillation" not in capsys.readouterr().out
 
 
 def test_cli_cloud_needs_an_installation(tmp_path, capsys):
