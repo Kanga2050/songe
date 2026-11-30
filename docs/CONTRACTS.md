@@ -253,8 +253,18 @@ or by auto-dream:
   waiting conversations now (the Deep Dream panel's "Read them first").
 - The cycle section carries `lessons` ([{id, text, count, added_at, edited}]),
   `deep_lessons` ({lessons: [{id, text, label, corrections, conversations,
-  off, edited, scenes}], on, unread}: what a Deep Dream would practise and
-  train, off ones included and marked; `unread` conversations not read yet), `quick`
+  off, edited, scenes, sources}], on, unread}: what a Deep Dream would practise
+  and train, off ones included and marked; `unread` conversations not read
+  yet; `sources` where a lesson comes from, newest first, at most 6:
+  [{conversation, at, said, kind}]: the conversation named by its earliest
+  request's first user message (clipped to 60 characters; after a compaction
+  the request at the correction opens with the summary, so the session's
+  first request is used), when the correction was made, the user's own words
+  (clipped to 90 characters; empty for what the work showed) and kind
+  (said | test | tool | outcome). Never a whole conversation or tool output.
+  The page shows them in a popover on the evidence line (hover, keyboard
+  focus or a tap; at most 4 rows and "and N more"); `waiting` ({total,
+  lessons}) is the same list without the off ones), `quick`
   (the last Quick Dream: {at, added, lessons, version, consolidated}) and
   `waiting` ({total, lessons: [{text, count}]}: lessons not in the prompt and
   not trained yet, for a Deep Dream). `forget` clears the lessons.

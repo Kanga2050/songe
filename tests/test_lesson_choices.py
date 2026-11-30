@@ -280,3 +280,48 @@ def test_a_stale_night_of_a_model_off_holds_nothing(config, store, monkeypatch):
     assert scheduler.deep_underway() is False
     night(store, store.scoped("learner").model_id, "interrupted")
     assert scheduler.deep_underway() is True
+
+
+# ---- Where a lesson comes from ----
+
+def test_a_lesson_says_where_it_comes_from(config, store):
+    from songe.reading import timeline
+    from tests.test_reading import record_session
+
+    record_session(store, ask="Commit the parser fix for me, please, and keep the message short", reply_text=COMMITS)
+    with store.connect() as db:
+        session, ids = next(iter(timeline.sessions(db).items()))
+    add_signal(store, "c1", COMMITS, exchanges={"4": ids[-1]}, session=session)
+    add_signal(store, "t1", "Run the tests before saying done.", kind="failed_result", session=session,
+               exchanges={"1": ids[0]}, text="FAILED test_parser.py::test_pipes - AssertionError", source="tool")
+    commits = next(lesson for lesson in lessons.deep_lessons(store)["lessons"] if lesson["text"] == COMMITS)
+    (source,) = commits["sources"]
+    assert source["conversation"] == "Commit the parser fix for me, please, and keep the message…"
+    assert source["kind"] == "said" and source["said"].startswith("Always use Conventional Commits")
+    assert len(source["said"]) <= lessons.SAID + 1 and source["at"] > 0
+    failing = next(lesson for lesson in lessons.deep_lessons(store)["lessons"] if lesson["id"] == "t1")
+    # A failing test is labelled, never shown as its raw output.
+    assert failing["sources"][0]["kind"] == "test" and failing["sources"][0]["said"] == ""
+
+
+def test_a_compacted_conversation_is_named_by_its_first_request(store):
+    # After a compaction the request at the correction opens with the summary;
+    # the session's earliest request still holds the task.
+    store.record("/v1/chat/completions", {"messages": [{"role": "user", "content": "Add a CSV export to the CLI"}]},
+                 {"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
+    store.record("/v1/chat/completions",
+                 {"messages": [{"role": "user", "content": "<conversation-checkpoint> The following is a summary"}]},
+                 {"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
+    ids = [e["id"] for e in store.exchanges()]
+    lessons._FIRST.clear()
+    with store.connect() as db:
+        assert lessons.first_request(store, db, "s", ids) == "Add a CSV export to the CLI"
+        lessons._FIRST.clear()
+        assert lessons.first_request(store, db, "s", list(reversed(ids))) == "Add a CSV export to the CLI"
+
+
+def test_at_most_six_sources_newest_first(config, store):
+    for n in range(1, 9):
+        add_signal(store, f"c{n}", COMMITS, exchanges={str(n): n}, session=f"s{n}")
+    commits = lessons.deep_lessons(store)["lessons"][0]
+    assert commits["corrections"] == 8 and len(commits["sources"]) == lessons.SOURCES

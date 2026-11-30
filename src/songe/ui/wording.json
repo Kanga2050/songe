@@ -538,5 +538,21 @@
   "deep_pick": "Edit lessons{off}",
   "deep_off_count": " · {n} off",
   "deep_pick_done": "Done editing",
-  "deep_auto_start": "Always start with these lessons"
+  "deep_auto_start": "Always start with these lessons",
+  "ago": {
+    "now": "just now",
+    "minutes": "{n} min ago",
+    "hour": "1 hour ago",
+    "hours": "{n} hours ago",
+    "day": "yesterday",
+    "days": "{n} days ago"
+  },
+  "source_kinds": {
+    "test": "a failing test",
+    "tool": "a tool error",
+    "outcome": "how the task turned out",
+    "said": "a correction"
+  },
+  "source_unnamed": "a conversation",
+  "sources_more": "and {n} more"
 }

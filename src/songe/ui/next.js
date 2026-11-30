@@ -68,6 +68,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
+  if (openSources) { openSources = null; render(); return; }
   if (dreamMenu) { dreamMenu = null; render(); }
   else if (deepPanel && !editing) closeDeep();
 });
@@ -339,6 +340,58 @@ function lessonEditor(model, l) {
     el('p', {class: 'muted'}, fill(W.lesson_edit_about, {chars: LESSON_CHARS})));
 }
 const evidence = l => fill(W.lesson_evidence, {corrections: plural(l.corrections, 'corrections'), conversations: plural(l.conversations, 'conversations')});
+// "2 days ago": when a correction was made.
+function ago(sec) {
+  if (sec == null) return '';
+  const s = Math.max(0, Date.now() / 1000 - sec), A = W.ago;
+  if (s < 3600) return s < 120 ? A.now : fill(A.minutes, {n: Math.round(s / 60)});
+  if (s < 86400) return fill(s < 7200 ? A.hour : A.hours, {n: Math.round(s / 3600)});
+  const d = Math.round(s / 86400);
+  return fill(d === 1 ? A.day : A.days, {n: d});
+}
+// Where a lesson comes from: the evidence line opens a small popover on
+// hover, keyboard focus or a tap. One row per correction, newest first: the
+// conversation (its first request), when, and the user's own words (or what
+// the work showed: a failing test, a tool error). Never a whole conversation.
+let openSources = null;       // lesson id whose sources a tap opened
+const SOURCE_ROWS = 4;
+document.addEventListener('click', e => {
+  if (openSources && !e.target.closest('.sources-wrap')) { openSources = null; render(); }
+});
+function placePopover(trigger, pop) {
+  // Fixed, so a scrolling list does not clip it: under the line, or above
+  // it when there is no room below; never past the viewport's sides.
+  const r = trigger.getBoundingClientRect();
+  pop.style.visibility = 'hidden'; pop.style.display = 'block';
+  const h = pop.offsetHeight, w = pop.offsetWidth;
+  const top = r.bottom + 6 + h > window.innerHeight ? Math.max(8, r.top - 6 - h) : r.bottom + 6;
+  pop.style.top = `${top}px`;
+  pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+  pop.style.visibility = '';
+}
+function sourcesView(l, text) {
+  const list = l.sources || [];
+  if (!list.length) return el('span', {class: 'muted evidence'}, text);
+  const pid = `sources-${l.id}`;
+  const rows = list.slice(0, SOURCE_ROWS).map(src => el('li', {},
+    el('span', {class: 'source-conv'}, src.conversation || W.source_unnamed, el('span', {class: 'muted'}, ` · ${ago(src.at)}`)),
+    el('span', {class: 'muted source-said'}, src.kind === 'said' && src.said ? `“${src.said}”` : W.source_kinds[src.kind] || W.source_kinds.tool)));
+  const more = l.corrections - Math.min(list.length, SOURCE_ROWS);
+  const pop = el('span', {class: 'sources-pop', role: 'tooltip', id: pid},
+    el('ul', {}, rows), more > 0 ? el('span', {class: 'muted source-more'}, fill(W.sources_more, {n: more})) : null);
+  const trigger = el('span', {class: 'muted evidence evidence-trigger', tabindex: '0', role: 'button',
+    'aria-describedby': pid, 'aria-expanded': String(openSources === l.id)}, text);
+  const show = () => placePopover(trigger, pop);
+  const hide = () => { if (openSources !== l.id) pop.style.display = ''; };
+  trigger.addEventListener('mouseenter', show);
+  trigger.addEventListener('focus', show);
+  trigger.addEventListener('mouseleave', hide);
+  trigger.addEventListener('blur', hide);
+  trigger.addEventListener('click', e => { e.stopPropagation(); openSources = openSources === l.id ? null : l.id; render(); });
+  trigger.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); trigger.click(); } });
+  if (openSources === l.id) setTimeout(show, 0);
+  return el('span', {class: `sources-wrap${openSources === l.id ? ' open' : ''}`}, trigger, pop);
+}
 // A Deep Dream lesson: its label and evidence; with `pick`, a checkbox (off
 // stays off for later Dreams) and its wording to edit.
 function deepLessonItem(model, l, pick) {
@@ -350,7 +403,7 @@ function deepLessonItem(model, l, pick) {
   return el('li', {class: `lesson-row${l.off ? ' off' : ''}`}, box,
     el('div', {class: 'lesson-main'},
       el('span', {class: 'lesson-text', title: l.text}, l.text),
-      el('span', {class: 'muted evidence'}, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}`)),
+      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}`)),
     pick ? el('button', {type: 'button', class: 'outline-small lesson-edit-link', onclick: () => startEditing(l)}, W.lesson_edit) : null);
 }
 

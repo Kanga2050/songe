@@ -400,3 +400,15 @@ mark.after { background: color-mix(in srgb, var(--p) 18%, transparent); }
 .outline-small.neutral:hover, .outline-small.neutral:focus-visible { border-color: var(--muted); background: var(--tint, transparent); }
 .lesson-row .outline-small { margin-left: auto; align-self: flex-start; }
 .lesson-list .outline-small { margin-left: .5rem; }
+
+/* Where a lesson comes from: the evidence line opens a small popover. */
+.sources-wrap { position: relative; display: inline; }
+.evidence-trigger { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.evidence-trigger:focus-visible { outline: 2px solid var(--p); outline-offset: 2px; border-radius: 2px; }
+.sources-pop { display: none; position: fixed; z-index: 80; width: min(26rem, calc(100vw - 16px)); padding: .625rem .75rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .16); font-size: .8125rem; line-height: 1.4; text-align: left; }
+.sources-pop ul { margin: 0; padding: 0; list-style: none; }
+.sources-pop li { display: flex; flex-direction: column; gap: .1rem; padding: .375rem 0; border-bottom: 1px solid var(--line); }
+.sources-pop li:last-child { border-bottom: 0; }
+.source-conv { font-weight: 500; }
+.source-said { font-size: .75rem; }
+.source-more { display: block; padding-top: .375rem; font-size: .75rem; }

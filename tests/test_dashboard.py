@@ -815,7 +815,7 @@ def test_the_page_takes_its_words_from_wording_json():
     "+ 3 more · learning off" on models that were unsupported, not off)."""
     script = (PAGE / "next.js").read_text(encoding="utf-8")
     # Before wording.json loads, and the key names a browser gives.
-    allowed = {"Songe not answering", "Run songe serve", "Escape"}
+    allowed = {"Songe not answering", "Run songe serve", "Escape", "Enter"}
     english = [s for s in js_strings(script) if reads_as_english(s) and s not in allowed]
     assert english == []
 

@@ -97,11 +97,86 @@ def lesson_groups(store, have=None):
     return groups + [(group, True) for group, _ in grouped(store, rest, have)]
 
 
+SOURCES = 6  # corrections shown per lesson, newest first
+CONVERSATION = 60  # characters of a conversation's name (its first request)
+SAID = 90  # characters of the user's own words
+CHECKPOINT = "<conversation-checkpoint>"  # how a compacted session restarts
+USER_KINDS = {"correction", "retry", "approval"}
+TEST_WORDS = ("FAILED", "AssertionError", "assert ", "pytest", "failed,", "Error: expected")
+
+
+def clip(text, n):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= n else text[:n].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+
+
+_FIRST = {}  # (store root, session) -> its first request, as clipped
+
+
+def first_request(store, db, session, exchange_ids):
+    """A conversation's name: its earliest request's first user message. After
+    a compaction the request at a correction opens with the summary
+    (CHECKPOINT); the session's earliest exchanges still hold the task."""
+    from .parts import request_of
+    from .reading.timeline import text
+
+    key = (str(store.root), session)
+    if key not in _FIRST:
+        name = ""
+        for eid in exchange_ids[:20]:
+            messages = (request_of(db, eid) or {}).get("messages") or []
+            said = next((text(m.get("content")) for m in messages if m.get("role") == "user"), "")
+            if said.strip() and not said.lstrip().startswith(CHECKPOINT):
+                name = clip(said, CONVERSATION)
+                break
+        _FIRST[key] = name
+    return _FIRST[key]
+
+
+def kind_of(signal):
+    """What a correction was: the user's own words ("said"), or, for what the
+    work itself showed, a short label the page words (never the raw output)."""
+    if signal.get("type") in USER_KINDS and signal.get("source") == "user":
+        return "said"
+    if signal.get("type") == "outcome":
+        return "outcome"
+    said = str(signal.get("text") or "")
+    return "test" if any(w in said for w in TEST_WORDS) else "tool"
+
+
+def sources(store, group):
+    """Where a lesson comes from, newest first, at most SOURCES:
+    [{conversation, at, said, kind}]: the conversation named by its first
+    request, when the correction was made, and the user's own words (empty
+    for a failing test or a tool error: the page says which)."""
+    from .reading.timeline import sessions
+
+    def step(s):
+        return min((int(v) for v in (s.get("exchanges") or {}).values()), default=0)
+
+    ordered = sorted(group, key=lambda s: (step(s), s.get("revision") or 0), reverse=True)[:SOURCES]
+    out = []
+    with store.connect() as db:
+        linked = sessions(db)
+        for s in ordered:
+            ids = linked.get(s.get("session")) or []
+            at_id = step(s) or (ids[-1] if ids else 0)
+            row = db.execute("SELECT created FROM exchanges WHERE id=?", (at_id,)).fetchone() if at_id else None
+            kind = kind_of(s)
+            out.append({
+                "conversation": first_request(store, db, s.get("session"), ids) if ids else "",
+                "at": row[0] if row else None,
+                "said": clip(s.get("text"), SAID) if kind == "said" else "",
+                "kind": kind,
+            })
+    return out
+
+
 def deep_lessons(store):
     """What a Deep Dream would practise and train, for the Dream panel and the
     lesson list, off ones included and marked, the user's wording applied.
     {"lessons": [{id, text, label, corrections, conversations, off, edited,
-    scenes}], "on": n, "unread": conversations not read yet}."""
+    scenes, sources}], "on": n, "unread": conversations not read yet}."""
     with store.connect() as db:
         have = dict(db.execute(
             "SELECT signal_id, COUNT(*) FROM practice WHERE model_id=? AND kept=1 GROUP BY signal_id",
@@ -119,6 +194,7 @@ def deep_lessons(store):
             "off": off,
             "edited": any(s.get("edited") for s in group),
             "scenes": sum(have.get(s["id"], 0) for s in group),
+            "sources": sources(store, group),
         })
     lessons.sort(key=lambda lesson: (lesson["off"], -lesson["corrections"]))
     unread = len(reading.pending(store))
