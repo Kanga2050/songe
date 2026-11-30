@@ -444,6 +444,13 @@ async function setAutoStart(on) {
   if (!r.ok) say(fill(W.control_failed, {error: (await r.json().catch(() => ({}))).error || failed(r)}), true);
   refresh();
 }
+// This model's own lessons, then each imported model's under its name.
+function deepLessonGroups(id, lessons) {
+  const own = lessons.filter(l => !l.from), from = [...new Set(lessons.filter(l => l.from).map(l => l.from))];
+  return [own.map(l => deepLessonItem(id, l, deepPick)),
+    from.map(name => [el('li', {class: 'deep-group'}, fill(W.deep_from, {model: name})),
+      lessons.filter(l => l.from === name).map(l => deepLessonItem(id, l, true))])];
+}
 function deepPanelView(id, ml) {
   const d = ml?.deep_lessons || {lessons: [], on: 0, unread: 0};
   const halt = () => { if (countdown) { stopCountdown(); render(); } };
@@ -463,8 +470,16 @@ function deepPanelView(id, ml) {
     d.unread ? el('p', {class: 'deep-unread'}, fill(W.deep_unread, {conversations: plural(d.unread, 'conversations')}), ' · ',
       el('button', {type: 'button', class: 'text-action', onclick: e => { e.stopPropagation(); stopCountdown(); control('read', {model: id}); }}, W.deep_read_first),
       el('span', {class: 'muted'}, ` ${W.deep_or_without}`)) : null,
+    // Import Previous Lessons: only when the user's other models have
+    // lessons this one lacks. Imported, they list under their model, ticked,
+    // with the boxes shown so any can be unticked at once.
+    d.importable?.lessons ? el('div', {class: 'deep-import'},
+      el('p', {}, fill(W.deep_import_about, {lessons: plural(d.importable.lessons, 'lessons'),
+        models: d.importable.models.map(m => m.name).join(', ')})),
+      el('button', {type: 'button', class: 'deep-import-button',
+        onclick: e => { e.stopPropagation(); stopCountdown(); control('import_lessons', {model: id}); }}, W.deep_import)) : null,
     d.lessons.length
-      ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, d.lessons.map(l => deepLessonItem(id, l, deepPick)))
+      ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, deepLessonGroups(id, d.lessons))
       : el('p', {class: 'empty'}, W.deep_none),
     start,
     el('div', {class: 'deep-foot'},

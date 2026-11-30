@@ -1,0 +1,186 @@
+"""Import Previous Lessons: a model the user switches to can take the lessons
+of their other models, by the user's press in the Deep Dream panel."""
+
+import pytest
+
+from songe import inherit, lessons, quick
+from songe.practice import pool
+from songe.practice import store as practice
+from songe.reading import store as reading
+from tests.test_lesson_choices import COMMITS, READMES, scene
+from tests.test_quick import add_signal
+
+OLD, NEW = "org/granite-4.2-3b-MLX-4bit", "org/qwen3.8-27b"
+TABS = "Indent Python with four spaces, never tabs."
+
+
+@pytest.fixture(autouse=True)
+def one_session_is_enough(config):
+    config.quick_min_sessions = 1
+
+
+def models(store):
+    return store.scoped(OLD), store.scoped(NEW)
+
+
+def learned(old):
+    add_signal(old, "c1", COMMITS, exchanges={"1": 1}, session="s1")
+    add_signal(old, "c2", COMMITS, exchanges={"2": 2}, session="s2")
+    add_signal(old, "r1", READMES, exchanges={"3": 3}, session="s3")
+
+
+def test_nothing_is_offered_without_another_models_lessons(config, store):
+    old, new = models(store)
+    assert inherit.offer(new) is None
+    learned(new)
+    assert inherit.offer(new) is None
+    assert lessons.deep_lessons(new)["importable"] is None
+
+
+def test_the_offer_lists_another_models_lessons_under_its_name(config, store):
+    old, new = models(store)
+    learned(old)
+    scene(old, "c1")
+    offered = inherit.offer(new)
+    assert offered["lessons"] == 2
+    [model] = offered["models"]
+    assert model["model"] == OLD and model["name"] == "granite-4.2-3b"
+    commits = next(lesson for lesson in model["lessons"] if lesson["text"] == COMMITS)
+    assert commits["corrections"] == 2 and commits["scenes"] == 1 and commits["off"] is False
+    # Offered only: nothing is copied until the user presses Import.
+    assert reading.signals(new) == [] and lessons.deep_lessons(new)["lessons"] == []
+
+
+def test_importing_copies_lessons_and_scenes_and_lists_them_by_model(config, store):
+    old, new = models(store)
+    learned(old)
+    scene(old, "c1")
+    scene(old, "r1")
+    done = inherit.import_lessons(new)
+    assert done == {"lessons": 2, "models": ["granite-4.2-3b"]}
+    copied = {s["id"]: s for s in reading.signals(new)}
+    assert set(copied) == {"c1", "c2", "r1"}
+    assert all(s[inherit.FROM] == OLD for s in copied.values())
+    # Its scenes come too, so they are not written again; this model trains them.
+    assert len(practice.practice(new)) == 2
+    assert practice.wanted(new, 1) == []
+    assert {s["signal_id"] for s in pool.practice_steps(new, "train") + pool.practice_steps(new, "held_out")} == {"c1", "r1"}
+    panel = lessons.deep_lessons(new)
+    assert panel["on"] == 2 and {lesson["from"] for lesson in panel["lessons"]} == {"granite-4.2-3b"}
+    # Imported, there is nothing left to offer, and the old model keeps its own.
+    assert panel["importable"] is None and inherit.import_lessons(new)["lessons"] == 0
+    assert len(reading.signals(old)) == 3 and len(practice.practice(old)) == 2
+    assert new.get(inherit.HISTORY)[0]["from"] == OLD
+
+
+def test_a_lesson_turned_off_there_is_offered_and_comes_over_off(config, store):
+    old, new = models(store)
+    learned(old)
+    lessons.set_off(old, "r1", True)
+    listed = {lesson["text"]: lesson for lesson in inherit.offer(new)["models"][0]["lessons"]}
+    assert listed[READMES]["off"] is True and listed[COMMITS]["off"] is False
+    inherit.import_lessons(new)
+    assert lessons.off_ids(new) == {"r1"}
+    panel = lessons.deep_lessons(new)
+    assert panel["on"] == 1
+    # Off like any of this model's own lessons: the user can turn it on.
+    lessons.set_off(new, "r1", False)
+    assert lessons.deep_lessons(new)["on"] == 2
+
+
+def test_a_removed_preference_is_never_offered(config, store):
+    old, new = models(store)
+    learned(old)
+    quick.quick_dream(old, config)
+    commits = next(lesson for lesson in quick.active(old) if lesson["text"] == COMMITS)
+    quick.remove(old, commits["id"])
+    assert [lesson["text"] for lesson in inherit.offer(new)["models"][0]["lessons"]] == [READMES]
+    # Removed on this model: not brought back from another either.
+    other = store.scoped("org/third")
+    add_signal(other, "t1", TABS, exchanges={"4": 4}, session="s4")
+    assert any(m["model"] == "org/third" for m in inherit.offer(new)["models"])
+    new.set(quick.KEY, quick.state(new) | {"removed": [TABS]})
+    assert all(m["model"] != "org/third" for m in inherit.offer(new)["models"])
+
+
+def test_what_this_model_already_has_is_not_offered_again(config, store):
+    old, new = models(store)
+    learned(old)
+    add_signal(new, "mine", COMMITS + " ", exchanges={"9": 9}, session="s9")
+    assert [lesson["text"] for lesson in inherit.offer(new)["models"][0]["lessons"]] == [READMES]
+
+
+def test_a_lesson_on_two_models_is_offered_once_from_the_newest(config, store):
+    old, new = models(store)
+    learned(old)
+    third = store.scoped("org/third")
+    add_signal(third, "x1", COMMITS, exchanges={"7": 7}, session="s7")
+    offered = inherit.offer(new)["models"]
+    assert [m["model"] for m in offered] == ["org/third", OLD]
+    assert [lesson["text"] for lesson in offered[0]["lessons"]] == [COMMITS]
+    assert [lesson["text"] for lesson in offered[1]["lessons"]] == [READMES]
+    inherit.import_lessons(new)
+    assert lessons.deep_lessons(new)["on"] == 2
+
+
+def test_the_users_wording_and_trained_lessons_come_over(config, store):
+    old, new = models(store)
+    learned(old)
+    mine = "Commit messages follow Conventional Commits, with a body saying why."
+    lessons.edit(old, "c1", mine)
+    # Already trained into the old model: still a lesson for the new one.
+    old.set("trained_signals", ["r1"])
+    assert {lesson["text"] for lesson in inherit.offer(new)["models"][0]["lessons"]} == {mine, READMES}
+    inherit.import_lessons(new)
+    texts = {lesson["text"] for lesson in lessons.deep_lessons(new)["lessons"]}
+    assert texts == {mine, READMES}
+
+
+def test_held_out_choices_come_with_the_scenes(config, store):
+    old, new = models(store)
+    learned(old)
+    scene(old, "c1")
+    old.set(pool.EXTRA_HELD_OUT, ["c1", "elsewhere"])
+    old.set(pool.EXTRA_HELD_OUT_SCENES, ["c1#v1", "elsewhere#v1"])
+    inherit.import_lessons(new)
+    assert new.get(pool.EXTRA_HELD_OUT) == ["c1"]
+    assert new.get(pool.EXTRA_HELD_OUT_SCENES) == ["c1#v1"]
+    assert [s["signal_id"] for s in pool.practice_steps(new, "held_out")] == ["c1"]
+
+
+def test_the_primary_models_lessons_are_offered_to_another(config, store):
+    store.set("primary_model", OLD)
+    old, new = models(store)
+    assert old.model_id == ""
+    learned(old)
+    offered = inherit.offer(new)["models"]
+    assert offered[0]["model"] == OLD
+    inherit.import_lessons(new)
+    assert {s[inherit.FROM] for s in reading.signals(new)} == {OLD}
+    # And the other way round: the primary model imports another's.
+    add_signal(new, "n1", TABS, exchanges={"5": 5}, session="s5")
+    assert [lesson["text"] for m in inherit.offer(old)["models"] for lesson in m["lessons"]] == [TABS]
+
+
+async def test_the_panel_offers_and_the_control_imports(config, store):
+    from types import SimpleNamespace
+
+    import httpx
+
+    from songe.models import registry
+    from songe.proxy import create_app
+
+    registry.migrate(config, store)
+    for model in (OLD, NEW):
+        registry.observe(config, store, model)
+    old, new = models(store)
+    learned(old)
+    app = create_app(config, store, scheduler=SimpleNamespace(active_model=None))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+        panel = inherit.offer(new)
+        assert panel["lessons"] == 2
+        done = (await client.post("/api/control", json={"action": "import_lessons", "model": NEW})).json()
+        assert done["ok"] and done["lessons"] == 2 and "granite-4.2-3b" in done["message"]
+        again = (await client.post("/api/control", json={"action": "import_lessons", "model": NEW})).json()
+        assert again["lessons"] == 0 and again["message"] == "Nothing to import"
+    assert {lesson["from"] for lesson in lessons.deep_lessons(new)["lessons"]} == {"granite-4.2-3b"}

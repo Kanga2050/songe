@@ -735,6 +735,7 @@ def api_routes(config, store, scheduler=None, *, release=None):
                 "remove_lesson",
                 "lesson_off",
                 "edit_lesson",
+                "import_lessons",
                 "read",
                 "undo_quick",
                 "cancel",
@@ -843,6 +844,18 @@ def api_routes(config, store, scheduler=None, *, release=None):
                     await asyncio.to_thread(lessons.set_off, model_scope(store, model), payload["id"], off)
                     return JSONResponse({"ok": True, "off": off, "message": "Lesson off · Dreams leave it out until you turn it on"
                                          if off else "Lesson on · the next Dream includes it"})
+                elif action == "import_lessons":
+                    # Import Previous Lessons (the Deep Dream panel): the
+                    # lessons of the user's other models, copied to this one.
+                    from . import inherit
+                    from .models.registry import resolve
+
+                    model = resolve(store, payload.get("model"))
+                    done = await asyncio.to_thread(inherit.import_lessons, model_scope(store, model))
+                    n = done["lessons"]
+                    return JSONResponse({"ok": True, **done, "message": (
+                        f"Imported {n} lesson{'s' if n != 1 else ''} from {', '.join(done['models'])}"
+                        " · untick any you don't want" if n else "Nothing to import")})
                 elif action == "edit_lesson":
                     # The user's own words for a lesson, for the prompt and practice.
                     from . import lessons

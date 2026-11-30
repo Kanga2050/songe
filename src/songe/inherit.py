@@ -1,0 +1,178 @@
+"""Import Previous Lessons: what the user's other models learned, for this one.
+
+A lesson is text about the user, their tools and their wishes, so it holds
+for any model; trained weights do not (an adapter fits one base). When the
+user switches models, the new one starts with no lessons. The Deep Dream
+panel then offers the lessons of the user's other models (offer), and on
+the user's press copies them to this model (import_lessons). Never on its
+own: importing is the user's choice, for pressed and automatic Dreams alike.
+
+What is offered: every lesson another model has (practised or already
+trained into it), grouped by that model, newest model first. Left out: a
+preference the user removed (on that model or this one), and a lesson this
+model already has (the same moment, or the same lesson worded alike). A
+lesson found on several models is offered once, from the newest. One the
+user turned off there is offered too, and comes over off.
+
+What importing copies, per lesson: its signals (marked `inherited_from`),
+the user's wording and off choice, which notes reading found to be one wish
+(reading.store.SAME), and its practice scenes (kept and dropped, so they are
+not written again; the scene is only the situation, the new model still
+writes its own answers when it trains), with which of them are held out.
+Never versions or adapters. After importing, a lesson belongs to this model
+like its own: listed in the panel, edited or turned off there.
+"""
+
+import json
+import time
+
+from . import lessons, quick
+from .practice.pool import EXTRA_HELD_OUT, EXTRA_HELD_OUT_SCENES
+from .reading import store as reading
+
+FROM = "inherited_from"
+HISTORY = "imported_lessons"  # per learner: [{at, from, lessons, signals}]
+
+
+def sources(store):
+    """The other models with lessons, as scoped stores, newest first (by
+    their latest signal)."""
+    with store.connect() as db:
+        rows = db.execute(
+            "SELECT model_id, MAX(rowid) FROM signals WHERE model_id!=? AND retired_at IS NULL"
+            " AND json_extract(payload,'$.lesson') IS NOT NULL GROUP BY model_id ORDER BY MAX(rowid) DESC",
+            (store.model_id,),
+        ).fetchall()
+    primary = store.get("primary_model")
+    return [store.scoped(model_id or primary) for model_id, _ in rows]
+
+
+def key_of(source):
+    """The model a source store stands for (its models id)."""
+    return source.model_key or source.model_id or ""
+
+
+def importable(store):
+    """[(source store, [(cluster, off)])]: what this model can import, by
+    model (see the module docstring)."""
+    with store.connect() as db:
+        taken_ids = {r[0] for r in db.execute("SELECT id FROM signals WHERE model_id=?", (store.model_id,))}
+    mine = reading.signals(store)
+    edits = lessons.choices(store)["edits"]
+    taken = [s["lesson"] for s in mine if s.get("lesson")] + list(edits.values())
+    removed = list(quick.state(store)["removed"])
+    out = []
+    for source in sources(store):
+        gone = removed + list(quick.state(source)["removed"])
+        found = []
+        for group, off in lessons.lesson_groups(source, lessons.kept_scenes(source), trained=True):
+            ids = {s["id"] for s in group}
+            texts = {s["lesson"] for s in group} | {s.get("lesson_read") or s["lesson"] for s in group}
+            if ids & taken_ids:
+                continue
+            if any(quick.similar(t, other) for t in texts for other in taken + gone):
+                continue
+            taken_ids |= ids
+            taken += list(texts)
+            found.append((group, off))
+        if found:
+            out.append((source, found))
+    return out
+
+
+_OFFERED = {}  # (root, learner) -> (fingerprint, offer)
+
+
+def _fingerprint(store):
+    """Changes whenever what offer() reads may have: signals, scenes and the
+    lesson choices, removals and settings of every model."""
+    with store.connect() as db:
+        return (
+            db.execute("SELECT COUNT(*), MAX(rowid), COUNT(retired_at) FROM signals").fetchone(),
+            db.execute("SELECT COUNT(*), MAX(rowid) FROM practice").fetchone(),
+            db.execute(
+                "SELECT key, value FROM state WHERE key LIKE '%lesson_choices' OR key LIKE '%prompt_lessons'"
+                " OR key LIKE '%same_notes' OR key LIKE '%trained_signals' OR key LIKE '%absorbed_signals'"
+                " OR key='primary_model' ORDER BY key"
+            ).fetchall(),
+        )
+
+
+def offer(store):
+    """For the Deep Dream panel: {"lessons": n, "models": [{model, name,
+    lessons: [panel lesson]}]}, or None when there is nothing to import.
+    The dashboard asks often: the answer is kept until signals, scenes or
+    choices change."""
+    key = (str(store.root), store.model_id)
+    fingerprint = _fingerprint(store)
+    cached = _OFFERED.get(key)
+    if cached and cached[0] == fingerprint:
+        return cached[1]
+    models = []
+    for source, found in importable(store):
+        have = lessons.kept_scenes(source)
+        listed = [lessons.entry(source, group, off, have) | {"from": lessons.model_label(key_of(source))}
+                  for group, off in found]
+        listed.sort(key=lambda lesson: (lesson["off"], -lesson["corrections"]))
+        models.append({"model": key_of(source), "name": lessons.model_label(key_of(source)), "lessons": listed})
+    result = {"lessons": sum(len(m["lessons"]) for m in models), "models": models} if models else None
+    _OFFERED[key] = (fingerprint, result)
+    return result
+
+
+def import_lessons(store):
+    """Copy every importable lesson to this model (see the module docstring).
+    Returns {"lessons": n, "models": [names]}."""
+    now = time.time()
+    found = importable(store)
+    history = list(store.get(HISTORY) or [])
+    mine = lessons.choices(store)
+    same = dict(store.get(reading.SAME) or {})
+    extra = set(store.get(EXTRA_HELD_OUT) or [])
+    extra_scenes = set(store.get(EXTRA_HELD_OUT_SCENES) or [])
+    total, names = 0, []
+    for source, groups in found:
+        ids = [s["id"] for group, _ in groups for s in group]
+        off = {s["id"] for group, is_off in groups if is_off for s in group}
+        marks = "(" + ",".join("?" * len(ids)) + ")"
+        theirs = lessons.choices(source)
+        with store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                f"SELECT id, session, revision, payload FROM signals WHERE model_id=? AND id IN {marks}",
+                (source.model_id, *ids),
+            ).fetchall()
+            for sid, session, revision, payload in rows:
+                payload = json.loads(payload) | {FROM: key_of(source), "imported_at": now}
+                db.execute(
+                    "INSERT OR IGNORE INTO signals(id,model_id,session,revision,payload) VALUES (?,?,?,?,?)",
+                    (sid, store.model_id, session, revision, json.dumps(payload, ensure_ascii=False)),
+                )
+            scenes = [r[0] for r in db.execute(
+                f"SELECT id FROM practice WHERE model_id=? AND signal_id IN {marks}", (source.model_id, *ids))]
+            db.execute(
+                'INSERT OR IGNORE INTO practice(id,model_id,signal_id,payload,kept,"drop",created)'
+                f' SELECT id, ?, signal_id, payload, kept, "drop", created FROM practice WHERE model_id=? AND signal_id IN {marks}',
+                (store.model_id, source.model_id, *ids),
+            )
+        wanted = set(ids)
+        mine = {
+            "off": sorted(set(mine["off"]) | off),
+            "edits": mine["edits"] | {i: t for i, t in theirs["edits"].items() if i in wanted},
+            "edited_at": mine["edited_at"] | {i: t for i, t in theirs["edited_at"].items() if i in wanted},
+            "rewrite": sorted(set(mine["rewrite"]) | (set(theirs["rewrite"]) & wanted)),
+        }
+        same |= {k: v for k, v in (source.get(reading.SAME) or {}).items() if k in wanted}
+        extra |= set(source.get(EXTRA_HELD_OUT) or []) & wanted
+        extra_scenes |= set(source.get(EXTRA_HELD_OUT_SCENES) or []) & set(scenes)
+        history.append({"at": now, "from": key_of(source), "lessons": len(groups), "signals": ids})
+        total += len(groups)
+        names.append(lessons.model_label(key_of(source)))
+    if not total:
+        return {"lessons": 0, "models": []}
+    store.set(lessons.KEY, mine)
+    store.set(reading.SAME, same)
+    store.set(EXTRA_HELD_OUT, sorted(extra))
+    store.set(EXTRA_HELD_OUT_SCENES, sorted(extra_scenes))
+    store.set(HISTORY, history)
+    return {"lessons": total, "models": names}

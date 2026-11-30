@@ -552,6 +552,9 @@
   "deep_off_count": " · {n} off",
   "deep_pick_done": "Done editing",
   "deep_auto_start": "Always start with these lessons",
+  "deep_import": "Import previous lessons",
+  "deep_import_about": "{lessons} from {models}, which you used before. Imported, they are trained like this model's own; untick any you don't want.",
+  "deep_from": "From {model}",
   "ago": {
     "now": "just now",
     "minutes": "{n} min ago",

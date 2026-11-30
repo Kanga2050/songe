@@ -392,6 +392,11 @@ mark.after { background: color-mix(in srgb, var(--p) 18%, transparent); }
 
 /* Edit lessons: the secondary action under Start, plainly visible but less
    than it (an outline in the accent colour); per-lesson Edit in the accent. */
+.deep-import { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 0 0 1rem; padding: .75rem; border: 1px solid var(--p); border-radius: .625rem; background: var(--lav); }
+.deep-import p { flex: 1 1 14rem; margin: 0; font-size: .875rem; }
+.deep-import-button { padding: .5rem 1rem; border: 0; border-radius: .5rem; background: var(--p); color: var(--paper); font: inherit; font-size: .875rem; font-weight: 600; cursor: pointer; }
+.deep-import-button:hover, .deep-import-button:focus-visible { filter: brightness(1.08); outline: none; }
+.deep-group { padding: .75rem 0 .25rem; color: var(--p); font-size: .8125rem; font-weight: 600; }
 .deep-edit { padding: .45rem .9rem; border: 1px solid var(--p); border-radius: .5rem; background: transparent; color: var(--p); font: inherit; font-size: .875rem; font-weight: 500; cursor: pointer; }
 .deep-edit:hover, .deep-edit:focus-visible { background: var(--lav); outline: none; }
 /* Every Edit (and the other per-lesson actions) as one family: the outline
