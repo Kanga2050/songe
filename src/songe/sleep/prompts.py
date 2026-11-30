@@ -445,6 +445,21 @@ def ending_tokens(tokenizer, step):
     return sorted({t for t in ends if isinstance(t, int)})
 
 
+
+def positive_target_end_mask(step, y, ends, learn_end=True):
+    """Optional CE mask for one complete positive practice answer.
+
+    Keep the original token count as the denominator: suppressing the last
+    label must not amplify the other target gradients. Contrast targets and
+    real experience retain their original termination loss.
+    """
+    if (not learn_end and step.get("practice") and not step.get("contrast")
+            and step.get("hindsight") and (step.get("teacher_answer") or {}).get("finished")
+            and len(y) > 1 and y[-1] in ends):
+        return [True] * (len(y) - 1) + [False]
+    return None
+
+
 def lesson_tokens(backend, step, prompt, seed=None, rollout=None):
     """(tokens, forced): what one training example's loss runs over.
 

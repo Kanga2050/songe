@@ -847,3 +847,21 @@ def test_a_step_trained_along_its_teachers_answer_gets_no_rollout(backend, step)
     forced = step | {"teacher_answer": {"content": "correct Answer", "finished": True}}
     out = backend.rollouts([forced, step, step], [1, 2, 3])
     assert out[0] is None and out[1] is not None and out[2] is not None
+
+
+@pytest.mark.parametrize("chunk", [1, 32])
+def test_positive_end_loss_is_optional_without_removing_the_target_token(backend, step, chunk):
+    backend.config.token_chunk = chunk
+    forced = step | {"practice": True, "teacher_answer": {"content": "correct Answer", "finished": True}}
+    backend.config.forced_target_end_loss = True
+    full, _, count = backend.train_step(forced)
+    backend.config.forced_target_end_loss = False
+    without_end, _, same_count = backend.train_step(forced)
+    assert without_end < full and count == same_count
+    # Base-answer contrasts and unfinished prefixes retain the original loss.
+    for unchanged in (forced | {"contrast": True, "hindsight": []},
+                      forced | {"teacher_answer": {"content": "correct Answer", "finished": False}}):
+        backend.config.forced_target_end_loss = True
+        before = backend.train_step(unchanged)[0]
+        backend.config.forced_target_end_loss = False
+        assert backend.train_step(unchanged)[0] == pytest.approx(before)

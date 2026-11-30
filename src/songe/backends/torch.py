@@ -21,6 +21,7 @@ from ..sleep.prompts import (
     ending_tokens,
     lesson_tokens,
     paired_prompts,
+    positive_target_end_mask,
     response_positions,
 )
 from .objective import view_key
@@ -68,6 +69,16 @@ class Stats:
     @property
     def prompt_tps(self):
         return self.prompt_tokens / max(self.prompt_seconds or self.seconds, 1e-6)
+
+
+def target_loss(logits, target, keep=None):
+    """Mean CE with an optional zero-weight label and unchanged denominator."""
+    import torch
+
+    if keep is None:
+        return torch.nn.functional.cross_entropy(logits, target)
+    terms = torch.nn.functional.cross_entropy(logits, target, reduction="none")
+    return (terms * keep).mean()
 
 
 def divergence(
@@ -1015,8 +1026,9 @@ class TorchBackend:
             # divergence wherever the answer goes on (prompts.answer_goes_on).
             ends = ending_tokens(self.tokenizer, step) if forced else []
             goes_on = answer_goes_on(self.tokenizer, step, y) if ends else []
+            kept = positive_target_end_mask(step, y, ends, config.forced_target_end_loss) if forced else None
 
-            def head_loss(student_h, teacher_h, target, going):
+            def head_loss(student_h, teacher_h, target, going, keep):
                 self.check()
                 with self.base():
                     teacher = self.head(teacher_h)
@@ -1042,8 +1054,8 @@ class TorchBackend:
                     return value
                 # Along the teacher's own answer the answer itself is a target
                 # too (forced_target_loss).
-                return value + self.torch.nn.functional.cross_entropy(
-                    student.reshape(-1, student.shape[-1]).float(), target
+                return value + target_loss(
+                    student.reshape(-1, student.shape[-1]).float(), target, keep
                 )
 
             for start in range(0, len(y), config.token_chunk):
@@ -1064,6 +1076,7 @@ class TorchBackend:
                     teacher_h[:, start:end],
                     target,
                     going,
+                    self.torch.tensor(kept[start:end], device=self.device) if kept is not None else None,
                     use_reentrant=False,
                 )
                 total = total + value * ((end - start) / len(y))

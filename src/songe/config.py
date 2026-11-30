@@ -165,6 +165,9 @@ class Config:
     # prompts and lost content against the base model on 75 (base against
     # itself: 27 to 37); with the target 106 and 54, drift 0.025.
     forced_target_loss: bool = True
+    # Experimental: False skips positive practice's final turn-end CE label.
+    # Other target tokens, KL, base contrasts and rehearsal are unchanged.
+    forced_target_end_loss: bool = True
     beta: float = 0.5
     teacher_top_k: int = 0
     token_chunk: int = 32
@@ -452,7 +455,7 @@ TRAINING_KEYS = (
     "model", "model_ref", "base_identifier", "public_model", "artifact_kind",
     "backend", "torch_options", "force_cpu_training", "learning",
     "rank", "lora_scale", "learning_rate", "accumulation", "passes", "loss", "vocab_clip",
-    "forced_target_loss", "forced_tokens",
+    "forced_target_loss", "forced_target_end_loss", "forced_tokens",
     "beta", "teacher_top_k", "max_sequence", "response_tokens",
     "hindsight_tokens", "teacher_chunk", "token_chunk",
     "anchor_fraction", "replay_fraction",
