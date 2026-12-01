@@ -557,6 +557,7 @@
   "deep_from": "From {model}",
   "deep_import_later": "Not now",
   "lesson_forgotten": "its conversations were forgotten · not practised",
+  "lesson_already": "already does this · not trained",
   "ago": {
     "now": "just now",
     "minutes": "{n} min ago",

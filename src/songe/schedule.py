@@ -3303,7 +3303,12 @@ class ModelScheduler(Scheduler):
                                                       "error": "unreadable", "failed": len(failed)})
                     written = 0
                     if practice and not untrainable:
+                        # Imported lessons this model already follows are
+                        # found first, so no practice is written for them.
+                        from .inherit import check_imported
+
                         activity["stage"] = "practice"
+                        await check_imported(learner, reader)
                         written = await practice_store.write(learner, reader, per_signal)
                         self.practice_failures, self.practice_failing_since = 0, None
                         reader.log_stats("practice")
