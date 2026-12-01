@@ -219,7 +219,9 @@ once, and trains on what fits. See [DESIGN.md](DESIGN.md).
 | `songe uninstall` | stop the service and restore your agent settings |
 
 A chat you don't want learned: send the header `X-Songe-Learn: off`, or put
-`#nolearn` in its system prompt or a message. It is answered but not recorded.
+`#nolearn` in its system prompt or a message. From that request on, the chat
+is answered but not recorded (requests sent before the marker stay recorded;
+`songe forget` deletes them).
 
 <details>
 <summary>What it changes on your machine</summary>
