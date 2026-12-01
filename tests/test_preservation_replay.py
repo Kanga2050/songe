@@ -6,6 +6,9 @@ import pytest
 
 from songe.config import Config, training_fingerprint
 from songe.sleep import preservation
+from tests import test_dreams_cycle
+
+dreams = test_dreams_cycle.dreams
 
 
 def test_replay_is_opt_in_and_changes_the_training_identity():
@@ -30,3 +33,30 @@ def test_replay_keeps_complete_incumbent_answers_and_real_context(monkeypatch):
     assert rows[0]["teacher_answer"] == short["teacher_answer"]
     assert rows[0]["signal_id"] == "preservation" and not rows[0]["hindsight"]
     assert calls == [{"checking": False, "limit": 8}]
+
+
+def test_replay_exchange_ids_never_advance_practice_watermarks(dreams, monkeypatch):
+    from songe.sleep import worker
+    from tests.test_dreams_cycle import Model
+
+    config, store = dreams
+    config.preservation_replay = 8
+    replay = {"id": "preserve:old", "conversation": "separate-client-session", "source_id": 90000,
+              "preservation": True, "signal_id": "preservation", "tools": [], "hindsight": [],
+              "context": [{"role": "user", "content": "What is in the source?"}], "action": {}}
+    monkeypatch.setattr(preservation, "recorded", lambda *a, **kw: [])
+    monkeypatch.setattr(preservation, "replay", lambda *a: [replay])
+    monkeypatch.setattr(preservation, "sessions", lambda *a: {})
+    original = Model.train
+
+    def train(self, pool, anchors, work, progress):
+        result = original(self, pool, anchors, work, progress)
+        return result | {"trained_revisions": {s["id"]: s["source_id"] for s in pool}}
+
+    monkeypatch.setattr(Model, "train", train)
+    worker.run(config, store)
+    record = store.nights()[-1]["record"]
+    assert record["preservation_replay"] == 1
+    assert "preserve:old" in Model.pools[0]
+    assert "preserve:old" not in record["practice_revisions"]
+    assert record["watermark"] < 90000

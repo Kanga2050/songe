@@ -552,6 +552,8 @@ def test_worker_saves_resolved_training_settings_at_cycle_start(
     if not contrast_kl:
         policy.pop("contrast_kl_only")
     assert saved["contrast_kl_only"]["value"] is contrast_kl
+    if not policy.get("preservation_replay"):
+        policy.pop("preservation_replay", None)
     assert digest(policy) == record["configuration"]
 
     # Same effective policy, different source and a smaller slice.

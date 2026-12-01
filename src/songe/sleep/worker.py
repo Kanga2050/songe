@@ -835,7 +835,7 @@ def run(
             )
         record["samples"] = planned
         record["practice_revisions"] = store.get("practice_revisions", {}) | {
-            s["id"]: revision_id(s) for s in pool
+            s["id"]: revision_id(s) for s in pool if not s.get("preservation")
         }
         # The signals whose practice this Dream trained: once it is adopted,
         # their Quick Dream lessons leave the prompt (quick.absorb).
@@ -851,7 +851,8 @@ def run(
         data_progress("train", samples, samples, sample_seconds)
         if "trained_revisions" in result:
             record["watermark"] = max(
-                result["trained_revisions"].values(),
+                (revision for sid, revision in result["trained_revisions"].items()
+                 if sid not in {s["id"] for s in pool if s.get("preservation")}),
                 default=store.get("experience_watermark", 0),
             )
         if "batch_watermark" in record:
