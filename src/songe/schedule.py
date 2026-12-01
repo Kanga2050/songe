@@ -133,8 +133,9 @@ IDLE_TICKS = 5  # an idle service checks this many times less often
 EMPTY_RUN_WAIT_MAX = 1800.0  # a run that did nothing waits at most this long
 
 
-def after_unload(sample, reclaimable):
-    """The memory picture once the agent's model is unloaded (an estimate)."""
+def after_unload(sample, reclaimable, *, process_memory=False):
+    """Estimated memory after unloading. A process RSS estimate frees host
+    memory, and shared Metal memory, but says nothing about discrete VRAM."""
     return replace(
         sample,
         available=sample.available + reclaimable,
@@ -146,6 +147,8 @@ def after_unload(sample, reclaimable):
                     a.memory_free + reclaimable,
                 ),
             )
+            if not process_memory or a.kind == "metal"
+            else a
             for a in sample.vram
         ),
     )
@@ -415,14 +418,26 @@ def memory_waiting(reason):
     return "memory" in text and any(w in text for w in ("wait", "held", "paus"))
 
 
+def memory_wait_kind(reason):
+    """A memory wait without its numbers: "6.1 GB free" becoming "5.7 GB
+    free" is the same wait."""
+    return re.sub(r"\d+(\.\d+)?", "#", reason or "")
+
+
 def note_memory_wait(scheduler, reason):
     """songe.log gets one line when a wait for memory starts and one when it
-    ends, with its length; the status text alone left no trace of them."""
+    ends, with its length; the status text alone left no trace of them. A
+    wait that changes what it waits for gets a line; new numbers do not."""
     since = scheduler.__dict__.get("_memory_wait_since")
     if memory_waiting(reason) and since is None:
         scheduler.__dict__["_memory_wait_since"] = time.monotonic()
+        scheduler.__dict__["_memory_wait_kind"] = memory_wait_kind(reason)
         logger.info("memory_wait %s", reason)
-    elif not memory_waiting(reason) and since is not None:
+    elif memory_waiting(reason):
+        if memory_wait_kind(reason) != scheduler.__dict__.get("_memory_wait_kind"):
+            scheduler.__dict__["_memory_wait_kind"] = memory_wait_kind(reason)
+            logger.info("memory_wait_changed %s", reason)
+    elif since is not None:
         scheduler.__dict__["_memory_wait_since"] = None
         minutes = (time.monotonic() - since) / 60
         logger.info("memory_wait_over after %.1f min: %s", minutes, reason)
@@ -698,8 +713,10 @@ class Scheduler:
         return self._enough_cached
 
     def memory_wait(self, config, store, before, reclaimable, *, retrying=False):
-        """Why training would not fit even with the agent's model unloaded,
-        or None when it would."""
+        """Why training must wait, or None to proceed to actual admission.
+
+        An owned serving process may reserve far more VRAM than its RSS:
+        when the estimate fails, park it and measure before deciding."""
         from .sleep.calibration_state import smallest_pending
         from .sleep.sizing import choose_size, free_needed, waiting_reason
 
@@ -713,7 +730,13 @@ class Scheduler:
                 or size.get("max_teacher_sequence", float("inf")) >= shortest
             )
 
-        size = choose_size(config, calibration, after_unload(before, reclaimable), history)
+        owned = getattr(self.upstream, "owns_server", lambda: False)()
+        estimated = (
+            after_unload(before, reclaimable, process_memory=True)
+            if owned
+            else after_unload(before, reclaimable)
+        )
+        size = choose_size(config, calibration, estimated, history)
         if not retrying and fits(size):
             return None
         if size and not fits(size):
@@ -726,6 +749,10 @@ class Scheduler:
                 store.set("calibration", asked)
                 self.last_fit = None
                 return "Measuring memory for longer conversations"
+        if owned and not retrying and time.monotonic() >= self.unload_retry_at:
+            # The idle/in-flight checks, parking journal, fresh snapshot and
+            # restore-on-failure in tick still apply. Never invent free VRAM.
+            return None
         needed = free_needed(config, calibration, before, history, fits)
         self.last_fit = (before, needed)  # for note_fit_wait
         return waiting_reason(before, history, needed)
@@ -1112,7 +1139,7 @@ class Scheduler:
             or growing
         )
         needs_sizing = not upgrade_calibration and not exporting
-        self.reason = reason(
+        gate = reason(
             replace(self.config, calibration_available=True)
             if not needs_sizing
             else self.config,
@@ -1126,8 +1153,15 @@ class Scheduler:
             adaptive=measured or not needs_sizing,
             expected_seconds=seconds,
         )
+        # Passing these checks says nothing yet about memory for training,
+        # checked below: an open wait for memory stays the reason until that
+        # check ends it. Live (Qwen3-4B, memory short): the status went "Will
+        # sleep when idle" and back to the wait on every 5 s tick, 383 log
+        # lines in 16 min.
+        if gate != "Will sleep when idle" or not memory_waiting(self.reason):
+            self.reason = gate
         if (
-            self.reason != "Will sleep when idle"
+            gate != "Will sleep when idle"
             or any(self.in_flight.values())
             or self.state == "ready"
         ):
@@ -1198,9 +1232,9 @@ class Scheduler:
                 if self.store.get("unloads_model") != unloads:
                     self.store.set("unloads_model", unloads)
                 if unloads and needs_sizing:
-                    # Unload the agent's model only when that makes training
-                    # fit. Otherwise every tick would unload it, find no room
-                    # and load it again.
+                    # Admit by estimate when possible. For our own server,
+                    # a missing device estimate needs a parked snapshot;
+                    # an insufficient real snapshot backs off below.
                     wait = self.memory_wait(
                         self.config,
                         self.store,
@@ -1215,6 +1249,8 @@ class Scheduler:
                         if self.last_fit:
                             self.note_fit_wait(*self.last_fit)
                         return
+                if memory_waiting(self.reason):
+                    self.reason = gate  # it fits now: the wait is over
                 if unloads:
                     wait = park_wait(
                         gap_history(
@@ -1441,7 +1477,9 @@ class Scheduler:
                         lambda sample: memory_stop(sample, critical=True),
                         policy=policy,
                         baseline=sample,
-                        margin_bytes=margin,
+                        # The history as it is at each sample (observe_memory
+                        # updates it), not the margin read before the start.
+                        margin_bytes=lambda s: self.pressure_history.margin_for(s),
                         predicted_peak_bytes=host or None,
                         predicted_device_bytes=device or None,
                         prediction_error_bytes=sizing["prediction_error_bytes"]
@@ -1762,7 +1800,14 @@ class ModelScheduler(Scheduler):
         self.press_loads = {}
         self.pressing = set()  # models whose Quick Dream press is getting ready
         self.release_tasks = {}
+        self.deep_cancelled_at = float("-inf")  # monotonic time of the last Cancel
         super().__init__(config, store, upstream, platform)
+
+    def deep_quiet(self):
+        """Quiet time toward an automatic Deep Dream: since the agent's last
+        request, or since a Cancel, whichever is later."""
+        now = time.monotonic()
+        return min(now - self.last_traffic, now - self.deep_cancelled_at)
 
     def unloads(self):
         # Between starts no model is selected: any enabled model's last start.
@@ -1985,10 +2030,12 @@ class ModelScheduler(Scheduler):
             # Reading and practice under way for this press: a restart in the
             # middle of it must not drop the Dream silently (see start).
             pressed.set("dream_preparing", True)
-        return {
-            "started": bool(reading) or wait is None,
-            "message": dream_message(reading=reading, unread=unread, wait=wait),
-        }
+        message = dream_message(reading=reading, unread=unread, wait=wait)
+        slow = await asyncio.to_thread(self.slow_kernels, model)
+        if slow:
+            logger.warning("slow_kernels %s: %s", model, slow)
+            message += " · " + slow
+        return {"started": bool(reading) or wait is None, "message": message}
 
     async def read_now(self, model=None):
         """Read unread replies now instead of after the quiet time. Returns
@@ -2046,6 +2093,30 @@ class ModelScheduler(Scheduler):
         )
         return waiting, ""
 
+    async def read_lessons_now(self, model=None):
+        """Read the waiting conversations now, nothing more (the Deep Dream
+        panel's "Read them first"): no practice is written, so the user can
+        still turn lessons off or reword them before the Dream writes it.
+        Returns how many it starts on, and why not when it cannot."""
+        from .models import registry
+        from .reading import store as reading
+
+        waiting = 0
+        for row in registry.entries(self.installation_store):
+            if row["enabled"] and (model is None or row["id"] == model):
+                learner = self.installation_store.scoped(row["id"])
+                waiting += len(await asyncio.to_thread(reading.pending, learner))
+        if not waiting:
+            return 0, ""
+        running = getattr(self, "dream_task", None)
+        if getattr(self, "reading_task", None) or (running and not running.done()):
+            return waiting, ""  # Already reading.
+        sample = await asyncio.to_thread(self.platform.memory)
+        if sample.pressure != "normal":
+            return 0, "memory pressure is high"
+        self.dream_task = asyncio.create_task(self.read_sessions(force=True, only=model))
+        return waiting, ""
+
     async def cancel(self, model):
         """Throw away this model's Dream under way: stop its training child,
         discard its night (running, interrupted or waiting to swap). Its
@@ -2083,8 +2154,18 @@ class ModelScheduler(Scheduler):
                 stopped = True
                 self.installation_store.set("requested_model", None)
                 self.installation_store.set("requested_sleep", False)
+            if memory_waiting(self.reason) or learner.get("memory_hold"):
+                # A Deep Dream waiting for memory, started on its own after a
+                # long quiet period (#333: "when memory frees" on the page,
+                # and Cancel answered "No Dream to cancel").
+                stopped = True
+            if stopped or discarded:
+                # Not started again on its own before the next long quiet
+                # period (it was, at the next tick).
+                self.deep_cancelled_at = time.monotonic()
             learner.set("memory_wait", None)  # a cancelled Dream waits for nothing
             learner.set("dream_memory_waits", None)
+            learner.set("memory_hold", None)
             self.cancel_stopped = stopped
             self.cancel_requested = requested
             return discarded
@@ -2324,6 +2405,15 @@ class ModelScheduler(Scheduler):
         needed = missing_packages(self.config_for(model).model)
         return missing_packages_wait(needed) if needed else None
 
+    def slow_kernels(self, model):
+        """What would make this model train and answer much faster, in a few
+        words; None when nothing is missing."""
+        from .backends.quantized import slow_kernels
+        from .wording import slow_kernels_line
+
+        needed = slow_kernels(self.config_for(model).model)
+        return slow_kernels_line(needed) if needed else None
+
     async def training_wait(self, model):
         """What this model's training waits on right now, in a few words; None
         when it can start. The same conditions the scheduler waits on, minus
@@ -2480,7 +2570,16 @@ class ModelScheduler(Scheduler):
         global_binding = self.installation_config.upstream in {"llamacpp", "mlx"}
         on_request = self.installation_config.upstream in {"lmstudio", "ollama"}
         parked_ids = {p["identifier"] for p in parked}
-        target = self.serving_model or self.installation_store.get("primary_model")
+        from .models.registry import configured
+
+        # At start nothing is served yet: the model config.toml names, not
+        # the primary learner (live: config.toml edited from Qwen3-4B to
+        # Qwen3-1.7B, and the owned server started the 4B again).
+        target = (
+            self.serving_model
+            or configured(self.installation_config, self.installation_store)
+            or self.installation_store.get("primary_model")
+        )
         for model in entries(self.installation_store):
             scoped = self.installation_store.scoped(model["id"])
             version = scoped.version()
@@ -2590,9 +2689,13 @@ class ModelScheduler(Scheduler):
         then tries again (live #66: nothing said why it stopped). Measuring
         that reached this machine's edge is the measurement's answer, not a
         crowded machine (as in carry_on). Any other end clears the hold."""
+        from .sleep.calibration_state import can_train
+
         learner = self.installation_store.scoped(model)
-        edge = calibrating and any(
-            r.get("sequence") for r in (learner.get("calibration") or {}).get("rows", [])
+        edge = (
+            calibrating
+            and memory_stop
+            and can_train(self.config_for(model), learner.get("calibration"))
         )
         if not memory_stop or edge:
             learner.set("memory_hold", None)
@@ -2693,8 +2796,21 @@ class ModelScheduler(Scheduler):
             learner.set("dream_capacity_edges", None)
             return  # It is under way: unfinished nights resume on their own.
 
-        measured = any(r.get("sequence") for r in (learner.get("calibration") or {}).get("rows", []))
-        if memory_stop and calibrating and measured:
+        from .sleep.calibration_state import can_train
+
+        # The edge of what fits only once a size training can use was
+        # measured. Stopped after the first probe alone (15 tokens, one
+        # response token), measuring was marked done, nothing could train at
+        # any free memory, and the Dream waited for memory every 5 s for over
+        # an hour (#333). Then it is a memory wait: retried, measured again.
+        calibration = learner.get("calibration") or {}
+        measured = (
+            memory_stop
+            and calibrating
+            and any(r.get("sequence") for r in calibration.get("rows", []))
+            and can_train(self.config_for(model), calibration)
+        )
+        if measured:
             # Measuring found the edge of what fits: smaller sizes fitted, then
             # one did not (live: 256 and 512 tokens fit, 1024 hit the reserve
             # with 12 GB free before). That is the measurement's answer, not a
@@ -3026,6 +3142,28 @@ class ModelScheduler(Scheduler):
         self.answered_running = True
         return [{"identifier": i, "type": "llm"} for i in loaded or []]
 
+    def deep_underway(self, requested=None):
+        """A Deep Dream pressed, running or paused partway (its night not done):
+        no Quick Dream and no idle reading beside it."""
+        from .models import registry
+
+        if self.process:
+            return True
+        if requested is None:
+            requested = self.installation_store.get("requested_sleep", False)
+        if requested:
+            return True
+        for row in registry.entries(self.installation_store):
+            # Only a model a Dream can resume (as candidates() picks them): a
+            # stale night of a model turned off or unsupported must not hold
+            # reading and Quick Dreams for every model for good.
+            if not row.get("enabled") or row.get("support") == "unsupported":
+                continue
+            scoped = self.installation_store.scoped(row["id"])
+            if any(n.get("status") in {"running", "ready", "interrupted"} for n in scoped.nights()):
+                return True
+        return False
+
     async def read_sessions(
         self, *, force=False, only=None, practice=False, seconds=None, quick=False
     ):
@@ -3088,15 +3226,31 @@ class ModelScheduler(Scheduler):
                 if loaded is not None and identifier not in loaded:
                     continue  # Waits for its own model (code model_server).
                 per_signal = self.config_for(row["id"]).practice_per_signal
-                unread = await asyncio.to_thread(reading.pending, learner, 1)
+                waiting = await asyncio.to_thread(reading.pending, learner)
+                # A conversation whose answers could not be read stays unread
+                # (reading.read) and is not cached: asked again on every tick
+                # it set off a read of its own, for the same unreadable answer.
+                # Live (Qwen3-1.7B, a pressed Deep Dream waiting): one call
+                # every 6 s for 32 min. Read again when it grows, when another
+                # conversation is read, or by another version of the model.
+                known, unreadable = self.__dict__.setdefault("unreadable", {}).get(row["id"], (None, set()))
+                if known != identifier:
+                    unreadable = set()
+                unread = [(s, ids) for s, ids in waiting if (s, max(ids)) not in unreadable]
                 # No practice a quantized base could never train on (#257):
                 # it failed at calibration after it. A press says why.
                 untrainable = practice and bool(
                     await asyncio.to_thread(self.missing_packages, row["id"]))
                 if untrainable:
                     logger.warning("practice_skipped %s: missing packages", row["id"])
-                wants_practice = practice and not untrainable and await asyncio.to_thread(
-                    practice_store.wanted, learner, per_signal
+                # Imported lessons still to check count too: an import copies
+                # their scenes, so nothing is left to write, yet the check
+                # (inherit.check_imported, below) must run before they train.
+                from .inherit import to_check
+
+                wants_practice = practice and not untrainable and bool(
+                    await asyncio.to_thread(practice_store.wanted, learner, per_signal)
+                    or await asyncio.to_thread(to_check, learner)
                 )
                 if not unread and not wants_practice:
                     if quick:
@@ -3123,7 +3277,7 @@ class ModelScheduler(Scheduler):
                     "kind": "quick" if quick else "deep" if practice else "read",
                     # For the Quick view: conversations read of those waiting,
                     # within the reading budget, and the measured pace.
-                    "total": len(await asyncio.to_thread(reading.pending, learner)),
+                    "total": len(waiting),
                     "done": 0,
                     "budget": seconds,
                     "read_seconds": 0.0,
@@ -3136,6 +3290,7 @@ class ModelScheduler(Scheduler):
                 async def read_then_write(
                     learner=learner, reader=reader, per_signal=per_signal,
                     activity=activity, model=row["id"], untrainable=untrainable,
+                    identifier=identifier, waiting=waiting, unreadable=unreadable,
                 ):
                     last = [time.monotonic()]
 
@@ -3162,6 +3317,10 @@ class ModelScheduler(Scheduler):
                         learner, reader, newest=True, seconds=seconds,
                         on_session=counted, on_start=starting,
                     )
+                    failed = set(getattr(reader, "failed_sessions", None) or [])
+                    still = {(s, max(ids)) for s, ids in await asyncio.to_thread(reading.pending, learner)}
+                    self.unreadable[model] = (identifier, still & (
+                        unreadable | {(s, max(ids)) for s, ids in waiting if s in failed}))
                     activity["stage"] = "prompt"
                     reader.log_stats("read")
                     if read:
@@ -3210,7 +3369,12 @@ class ModelScheduler(Scheduler):
                                                       "error": "unreadable", "failed": len(failed)})
                     written = 0
                     if practice and not untrainable:
+                        # Imported lessons this model already follows are
+                        # found first, so no practice is written for them.
+                        from .inherit import check_imported
+
                         activity["stage"] = "practice"
+                        await check_imported(learner, reader)
                         written = await practice_store.write(learner, reader, per_signal)
                         self.practice_failures, self.practice_failing_since = 0, None
                         reader.log_stats("practice")
@@ -3523,19 +3687,31 @@ class ModelScheduler(Scheduler):
             if not held.get("available") or free < held["available"] * 1.3 + 1e9:
                 self.reason = "Waiting for free memory"
                 return
+        quiet = time.monotonic() - self.last_traffic
+        underway = self.deep_underway(requested)
+        if (
+            not requested
+            and not underway
+            and quiet >= self.installation_config.idle_read_seconds
+            and quiet < max(threshold, self.installation_config.quick_quiet_seconds)
+        ):
+            # A short pause: read alone (newest first, stopping the moment a
+            # request arrives, never loading a model), so lessons are there to
+            # see and pick before any Dream (the Deep Dream panel).
+            await self.read_sessions()
         if time.monotonic() - self.last_traffic < threshold and not requested:
             self.reason = "Waiting for an idle gap"
             return
         await self.tidy_recordings()
         await self.review_replies()
         quiet = time.monotonic() - self.last_traffic
-        # Reading happens only inside a Dream. After the Quick quiet time, an
+        # Short pauses read alone (above). After the Quick quiet time, an
         # automatic Quick Dream: the newest unread conversations for at most
         # quick_read_seconds, then the prompt lessons (a backlog is worked
         # through by successive Quick Dreams and by Deep Dream). After the Deep
         # quiet time (or when Deep Dream was pressed), Deep Dream reads what is
         # left and writes practice; training may then start.
-        deep = requested or quiet >= self.installation_config.deep_quiet_seconds
+        deep = requested or self.deep_quiet() >= self.installation_config.deep_quiet_seconds
         if deep:
             # A requested Deep Dream reads its own model even with auto-dream
             # off ("a Dream already started finishes"): after a restart its
@@ -3543,7 +3719,12 @@ class ModelScheduler(Scheduler):
             # Inkling on Modal: 7 of 12 conversations skipped, no practice,
             # straight to measuring).
             await self.read_sessions(practice=True, only=asked if requested else None)
-        elif quiet >= self.installation_config.quick_quiet_seconds:
+        elif quiet >= self.installation_config.quick_quiet_seconds and not underway:
+            # Not while a Deep Dream is under way (it publishes the prompt
+            # lessons itself before practice): live, a Quick Dream published
+            # two lessons in the middle of a pressed Deep Dream. Conversations
+            # keep being recorded; a later Quick Dream reads them. Reading
+            # goes on down the queue: what short pauses read is not read again.
             await self.read_sessions(
                 quick=True, seconds=self.installation_config.quick_read_seconds
             )
