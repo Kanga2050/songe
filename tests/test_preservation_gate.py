@@ -48,9 +48,9 @@ def test_native_gate_rejects_losses_even_when_every_new_lesson_moment_wins(dream
     monkeypatch.setattr(judged, "judge", verdicts)
     worker.run(config, store)
     record = store.nights()[-1]["record"]
+    assert not any(row["accepted"] for row in record["scale_evaluations"].values()), "Adopted despite existing behavior losses"
     assert record["preservation"]
     assert all("Existing behavior lost" in row["reason"] for row in record["scale_evaluations"].values())
-    assert not any(row["accepted"] for row in record["scale_evaluations"].values())
 
 
 def test_recorded_states_keep_wrappers_and_separate_whole_conversations(store, monkeypatch):
