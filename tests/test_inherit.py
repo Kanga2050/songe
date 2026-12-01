@@ -377,3 +377,23 @@ async def test_only_imported_scenes_on_lessons_are_checked(config, store):
     marked_scene(new, "mine")  # this model's own scene: kept by its own check
     reader = FakeReader({"c1": ("a", "b"), "r1": ("a", "b"), "mine": ("a", "b")})
     assert await inherit.check_imported(new, reader) == 0 and reader.asked == []
+
+
+def test_quick_dream_puts_imported_preferences_in_the_prompt(config, store):
+    old, new = models(store)
+    always = "Always run tests with uv run pytest, never plain pytest."
+    add_signal(old, "c1", COMMITS, exchanges={"1": 1}, session="s1", generality="always")
+    add_signal(old, "r1", READMES, exchanges={"2": 2}, session="s2", generality="always")
+    add_signal(old, "u1", always, exchanges={"3": 3}, session="s3", generality="always")
+    lessons.set_off(old, "r1", True)
+    inherit.import_lessons(new)
+    # A lesson the check found the model already follows stays a preference:
+    # the prompt is where the user's stated wishes are kept, whatever trains.
+    new.set(inherit.CHECKS, {"c1": {"verdict": "already", "signals": ["c1"]}})
+    quick.quick_dream(new, config)
+    assert {lesson["text"] for lesson in quick.active(new)} == {COMMITS, always}
+    # Kept through forget and turned on again: back in the prompt (not practised).
+    store.forget()
+    lessons.set_off(new, "u1", False)
+    quick.quick_dream(new, config)
+    assert [lesson["text"] for lesson in quick.active(new)] == [always]
