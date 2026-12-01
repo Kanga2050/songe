@@ -1,7 +1,8 @@
 """Check the hardware harness bootstrap through a real, paused Songe service.
 
 The embedded prefix is generated from the exact staged bootstrap. Only its
-filesystem roots and listen port are relocated; it never requests a model.
+filesystem roots and listen port are relocated. The owned executable is made
+unavailable so this test never starts a real model, even on an equipped pod.
 """
 import json
 import os
@@ -34,6 +35,10 @@ def initialize(tmp_path, port, *, scoped=False):
     ).replace("/workspace/keep/cx33", str(keep)).replace(
         "cfg.save(root);inst=Store(root)", "cfg.port=port;cfg.save(root);inst=Store(root)"
     )
+    # CI has no vLLM executable. Preserve that same model-free boundary on a
+    # rented GPU, where the production executable otherwise exists and starts
+    # a cold runtime before binding HTTP.
+    source = source.replace("/root/vllm-venv/bin/python3", str(tmp_path / "no-runtime" / "python"))
     if scoped:
         source = source.replace("cfg=Config(model=m,", "cfg=Config(model_key=m,model=m,")
     exec(compile(source, "staged-bootstrap", "exec"), {"port": port})
