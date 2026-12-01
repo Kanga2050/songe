@@ -27,6 +27,13 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
 """
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX process handling")
+# GitHub's macOS runners do not let one process read another's sockets
+# (listening_server finds nothing there, while it does on a Mac and on Linux
+# CI): the tests that start a real server run on Linux CI and locally.
+real_process = pytest.mark.skipif(
+    sys.platform == "darwin" and bool(os.environ.get("GITHUB_ACTIONS")),
+    reason="macOS CI runners hide other processes' sockets",
+)
 
 
 def free_port():
@@ -95,6 +102,7 @@ def config(tmp_path, users_server):
     )
 
 
+@real_process
 def test_it_finds_the_users_server_as_they_started_it(config, users_server):
     found = handover.inspect(config)
     assert found.pid == users_server.process.pid
@@ -105,6 +113,7 @@ def test_it_finds_the_users_server_as_they_started_it(config, users_server):
     assert "USERS_OWN_SETTING" not in str(found.summary())  # never on the page
 
 
+@real_process
 def test_a_yes_stops_it_and_songe_runs_the_same_command_on_the_same_port(config, users_server, tmp_path):
     root = tmp_path / "data"
     root.mkdir()
@@ -134,6 +143,7 @@ def test_a_yes_stops_it_and_songe_runs_the_same_command_on_the_same_port(config,
         process.wait()
 
 
+@real_process
 def test_if_the_takeover_fails_the_users_server_is_started_again(config, users_server, tmp_path, monkeypatch):
     root = tmp_path / "data"
     root.mkdir()
@@ -153,6 +163,7 @@ def test_if_the_takeover_fails_the_users_server_is_started_again(config, users_s
         os.kill(found.pid, 9)
 
 
+@real_process
 def test_nothing_is_stopped_while_a_request_is_answered(config, users_server, tmp_path):
     busy = SimpleNamespace(in_flight={"base": 1})
     result = asyncio.run(handover.take_over(config, SimpleStore(), tmp_path, busy, restart_service=lambda: None))
@@ -160,6 +171,7 @@ def test_nothing_is_stopped_while_a_request_is_answered(config, users_server, tm
     assert users_server.process.poll() is None
 
 
+@real_process
 def test_the_offer_appears_only_while_a_dream_waits_for_memory(config, users_server):
     store = SimpleStore()
     handover._FOUND.update(at=0.0, value=None)
