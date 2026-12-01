@@ -23,6 +23,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/sous-labs/songe.svg" alt="License: Apache-2.0"></a>
 </p>
 
+> **New · November 30, 2026 · Frontier distillation.** With Frontier
+> distillation on, Songe can use a frontier model you choose (any OpenAI-compatible API, or your Claude Code or
+> Codex login) to help your local model learn overnight: it writes reference
+> answers for practice and judges whether a new version does what you asked.
+> Off by default; secrets are redacted and spending stops at a nightly budget.
+> Turn it on with `songe distill on` or from the dashboard.
+
 Songe is a training engine for the model you already run locally. It sits
 between your agent and your model server as an OpenAI-compatible proxy and
 records what happened. While the agent is idle, it fine-tunes a LoRA adapter
@@ -30,7 +37,7 @@ for your model: conversations → lessons → practice scenes → LoRA trained b
 self-distillation → check on your own conversations → served only if better
 than the version in use. vLLM, llama.cpp and mlx-lm load the adapter beside
 the base model; LM Studio and Ollama get a merged copy. Everything stays on
-your machine unless you enable the optional cloud learning.
+your machine unless you enable the optional Frontier distillation.
 
 Training requires an NVIDIA or AMD GPU (PyTorch) or Apple Silicon (MLX);
 without one, Songe proxies and records only.
@@ -46,9 +53,13 @@ without one, Songe proxies and records only.
   own conversations; one click goes back to any earlier version.
 - **Stays out of the way.** Runs only when your agent is quiet, memory is free
   and the battery is fine, and stops the moment you are back.
-- **Private.** No account, no telemetry, no cloud unless you opt in: `songe
-  cloud on` lets the nightly Dream ask a cloud model you choose, with secrets
-  redacted and a nightly budget. Songe never runs your tools.
+- **Private.** No account, no telemetry, no cloud unless you opt in.
+- **Frontier distillation (optional).** `songe distill on` lets the nightly
+  Dream learn with a frontier model: through an API you choose, or the Claude
+  Code or Codex you are already logged in to. It judges the check and writes
+  reference answers your model rewrites in its own words; secrets are
+  redacted, and spending or calls stop at a nightly budget. Songe never runs
+  your tools.
 
 ## 📥 Install
 
@@ -202,7 +213,7 @@ once, and trains on what fits. See [DESIGN.md](DESIGN.md).
 | `songe sleep` | start a Deep Dream now |
 | `songe undo MODEL` | go back one version |
 | `songe pause` / `songe resume` | stop and restart learning |
-| `songe cloud on\|off\|status\|test` | optional: let Dreams ask a cloud model you choose |
+| `songe distill on\|off\|status\|test` | optional: Frontier distillation, Dreams learn with a cloud model you choose |
 | `songe doctor` | check the setup |
 | `songe forget` | delete recorded conversations (learned versions stay) |
 | `songe uninstall` | stop the service and restore your agent settings |

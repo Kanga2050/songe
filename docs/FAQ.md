@@ -74,18 +74,41 @@ upstream that is not plain HTTP on `localhost`, `127.0.0.1` or `::1`
 (`config.py`, `validate`). Your agent can be any client that speaks the
 OpenAI Chat Completions or Responses API.
 
-`songe cloud on` is separate, optional and off by default (`cloud/`). It
-lets the nightly Dream ask a cloud model you choose (OpenRouter, or another
+Frontier distillation (`songe distill on`) is separate, optional and off by
+default (`cloud/`). It lets the nightly Dream ask a cloud model you choose (OpenRouter, or another
 provider at an `https://` URL); your agent's own requests never go there.
 Turning it on needs you to accept what is sent, and a test: the model must
 answer two clear judge questions correctly. Everything sent is redacted
 first: keys, tokens and private keys are removed, the values of secret
-`KEY=VALUE` lines are removed, and your home folder becomes `~`
-(`cloud/redact.py`). Every call is logged with its purpose, size, preview
-and cost (when the provider's prices are known); a call that would pass
-the nightly budget (default $1) is not sent. With a custom provider that
-publishes no prices, the budget is best effort. In the current code no Dream step sends work to it yet: reading,
-practice and the check run on your own model.
+`KEY=VALUE` lines are removed, email addresses, phone numbers and IP
+addresses become `[EMAIL]`, `[PHONE]` and `[IP]`, and your home folder becomes
+`~` (`cloud/redact.py`). Nothing else is anonymised: the check's moments are
+excerpts of your real conversations, so their code, file contents and names
+are sent as they are. Every call is logged with its purpose, size, preview
+and cost; a call that would pass the nightly budget (default $1) is not
+sent. When a provider reports no cost (a custom endpoint), Songe counts the
+model's list price, or for a model it doesn't know a cautious estimate, and
+marks those costs as estimated. With it on, a Deep Dream sends each kept practice
+scene (a made-up situation built from your agent's system prompt, its tools and the lesson) to get a
+reference answer; your own model rewrites it in its own words, and the teacher sees that rewrite
+next to the lesson (`practice/sfd.py`). Reading and training stay on your own model.
+
+Instead of an API you can use the coding-agent CLI you are already logged
+in to: Claude Code or Codex (`songe distill on --provider claude-code`, or pick
+it under Configure; no key). Songe runs it once per question, with the
+question on stdin, in an empty temporary folder that is removed afterwards.
+It uses your login and your plan: that plan's terms on automated use and on
+training another model with its answers apply, and the calls count against
+its limits. The budget is calls per night (default 200 for Claude Code, 20
+for Codex, which sends roughly 5,000 to 17,000 tokens with every call) instead
+of dollars; the check asks such a CLI about up to 12 answers in one call;
+when the plan's usage limit is reached, Songe stops asking until the next
+night. Claude Code runs with no tools and none of your Claude Code settings or
+CLAUDE.md instructions, so it can't read files and your instructions stay
+out. Codex can:
+its read-only sandbox blocks writing and network access, not reading, and
+anything it reads goes to OpenAI without Songe's redaction, so choosing it
+needs a separate acceptance (`--accept-codex-file-access`).
 
 ## How is the learned version served on each model server?
 

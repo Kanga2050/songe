@@ -929,14 +929,24 @@ def flow_line(stage, text):
     return text
 
 
-# Learn with a cloud model (songe.cloud). Raise the version when the
+# Frontier distillation (songe.cloud). Raise the version when the
 # substance changes: everyone who turned it on accepts the new text again.
-CLOUD_DISCLAIMER_VERSION = 1
-CLOUD_DISCLAIMER_TITLE = "Learn with a cloud model"
+CLOUD_DISCLAIMER_VERSION = 2  # 2: practice scenes are sent too (practice/sfd); the judge's real excerpts named
+CLOUD_DISCLAIMER_TITLE = "Frontier distillation"
+# Accepted on its own (CLI --accept-codex-file-access, its own checkbox):
+# shown wherever Codex is chosen.
+CODEX_FILE_ACCESS = (
+    "Codex can read files on this machine while it answers: its sandbox blocks writing and"
+    " network access, not reading. Anything it reads is sent to OpenAI without Songe's"
+    " redaction. Choose Claude Code or an API provider if that is not acceptable."
+)
 
 
-def cloud_disclaimer(terms_url=""):
-    """What is sent, to whom and why, in plain words (CLI and page)."""
+def cloud_disclaimer(terms_url="", provider=""):
+    """What is sent, to whom and why, in plain words (CLI and page). An
+    agent CLI provider (Claude Code, Codex) adds what using its login means;
+    Codex's file access is a separate warning (CODEX_FILE_ACCESS)."""
+    agent = _agent_name(provider)
     terms = (
         f"The provider's terms apply ({terms_url})."
         if terms_url
@@ -948,17 +958,46 @@ def cloud_disclaimer(terms_url=""):
         " cloud model.",
         "During a Dream, Songe sends the moments it learns from to the provider you"
         " choose: the conversation up to that moment, your feedback, and your agent's"
-        " answers. The cloud model explains what went wrong and checks whether the new"
-        " version does better.",
-        "Before anything is sent, keys, tokens and passwords are removed and your home"
-        " folder is shown as ~. Code and file contents in those moments are sent.",
-        "Spending stops at a nightly budget you set. Every call is listed in the"
-        " Dream's record.",
+        " answers. The cloud model answers the check's yes/no question: does the new"
+        " version do what you asked?",
+        "It also sends practice scenes: made-up situations built from your agent's"
+        " system prompt, its tools and the lesson, to get a reference answer that your"
+        " own model rewrites in its own words and learns from. Nothing else changes.",
+        "These moments are excerpts of your real conversations: the code, file"
+        " contents and names in them are sent as they are. Before anything is sent,"
+        " keys, tokens and passwords are removed, email addresses, phone numbers and"
+        " IP addresses are replaced, and your home folder is shown as ~.",
+        ("Calls stop at a nightly number you set." if agent else "Spending stops at a nightly budget you set.")
+        + " Every call is listed in the Dream's record.",
         terms + " Some providers restrict using their outputs to train other models;"
         " Songe trains your local model on what it learns. You decide whether that"
         " fits.",
+        *agent_disclaimer(provider),
         "Turning it off stops all calls at once.",
     ]
+
+
+def _agent_name(provider):
+    from .cloud.catalog import AGENTS
+
+    return (AGENTS.get(provider) or {}).get("label")
+
+
+def agent_disclaimer(provider):
+    """The lines an agent CLI provider adds to the disclaimer ([] for an API)."""
+    agent = _agent_name(provider)
+    if not agent:
+        return []
+    lines = [f"This uses your own {agent} login and its plan. Its terms on automated use and"
+             " on using its answers to train another model apply, and usage counts against"
+             " your plan's limits."]
+    if provider == "codex":
+        # Live (2026-11-30, cut down by cloud/agents.LEAN): 4.7k tokens for a
+        # one-word question, 5.2k to 5.5k for 8 to 12 judged answers; up to
+        # about 17k for 12 of the longest.
+        lines.append("Each call uses roughly 5,000 to 17,000 tokens of your Codex plan, however"
+                     " short the question: Codex sends its own instructions every time.")
+    return lines
 
 
 def money(usd):
@@ -976,16 +1015,25 @@ def context_size(tokens):
 
 
 def cloud_line(cloud):
-    """`songe status`: one line while cloud learning is on (or why Songe
+    """`songe status`: one line while Frontier distillation is on (or why Songe
     turned it off), else None."""
     if not cloud or not cloud.get("enabled"):
         if cloud and cloud.get("off_reason"):
-            return f"Cloud learning off · {cloud['off_reason']}"
+            return f"Frontier distillation off · {cloud['off_reason']}"
         return None
     tonight = cloud.get("tonight") or {}
+    if cloud.get("kind") == "agent":
+        if cloud.get("limited"):
+            return f"Frontier distillation on · {cloud['limited']}"
+        return (
+            f"Frontier distillation on · {cloud.get('provider_label')} (your login)"
+            f" · {tonight.get('calls_counted', 0)} of {cloud.get('budget_calls')} calls tonight"
+        )
     spent = money(tonight.get("usd", 0.0)) if tonight.get("cost_known", True) else "cost unknown"
+    if tonight.get("estimated") and tonight.get("cost_known", True):
+        spent = "≈ " + spent
     return (
-        f"Cloud learning on · {cloud.get('model')} via {cloud.get('provider_label')}"
+        f"Frontier distillation on · {cloud.get('model')} via {cloud.get('provider_label')}"
         f" · {spent} of {money(cloud.get('budget_usd'))} tonight"
     )
 
