@@ -730,6 +730,7 @@ def api_routes(config, store, scheduler=None, *, release=None):
                 "shutdown",
                 "model",
                 "auto_dream",
+                "gpus",
                 "download_original",
                 "download_plan",
                 "remove_lesson",
@@ -918,6 +919,13 @@ def api_routes(config, store, scheduler=None, *, release=None):
                     if row and row.get("support") == "unsupported":
                         await asyncio.to_thread(support, store, model, "pending")
                     return JSONResponse({"ok": True, "download_original": True})
+                elif action == "gpus":
+                    # The GPUs this model's Deep Dreams may use (Deep Dream panel).
+                    from .models.registry import resolve, set_gpus
+
+                    model = resolve(store, payload.get("model"))
+                    await asyncio.to_thread(set_gpus, store, model, payload.get("gpus"))
+                    return JSONResponse({"ok": True})
                 elif action == "auto_dream":
                     # A Dream already under way finishes either way.
                     from .models.library import materialize

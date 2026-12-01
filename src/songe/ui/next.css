@@ -370,6 +370,12 @@ mark.after { background: color-mix(in srgb, var(--p) 18%, transparent); }
 .lesson-row .evidence { font-size: .75rem; }
 .lesson-row .text-action { flex: none; margin-left: auto; font-size: .8125rem; }
 .lesson-row.off .lesson-main { opacity: .5; }
+.deep-gpus { margin: .5rem 0 .875rem; }
+.deep-gpus-title { margin: 0 0 .25rem; font-weight: 600; }
+.deep-gpus ul { margin: 0; padding: 0; list-style: none; }
+.deep-gpus li { padding: .125rem 0; }
+.deep-gpus label { cursor: pointer; }
+.deep-gpus-use { margin: .25rem 0 0; font-size: .9375rem; }
 .deep-start { position: relative; overflow: hidden; display: block; width: 100%; padding: 1rem; border: 0; border-radius: .625rem; background: var(--p); color: var(--paper); font: inherit; font-size: 1.0625rem; font-weight: 600; cursor: pointer; }
 .deep-start:hover, .deep-start:focus-visible { filter: brightness(1.08); outline: none; }
 .deep-start-label { position: relative; }

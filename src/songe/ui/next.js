@@ -454,6 +454,32 @@ function deepLessonGroups(id, lessons) {
     from.map(name => [el('li', {class: 'deep-group'}, fill(W.deep_from, {model: name})),
       lessons.filter(l => l.from === name).map(l => deepLessonItem(id, l, true))])];
 }
+// Several GPUs: which ones this model's Deep Dreams may use (all by default),
+// and how many it trains on (as few as hold the model).
+function deepGpus(id, g, halt) {
+  if (!g || !g.cards || g.cards.length < 2) return null;
+  const chosen = g.chosen === 'all' ? g.cards.map(c => c.id) : g.chosen;
+  const pick = (card, on) => {
+    halt();
+    const next = g.cards.map(c => c.id).filter(x => x === card ? on : chosen.includes(x));
+    if (!next.length) { say(W.deep_gpus_keep_one, true); render(); return; }
+    control('gpus', {model: id, gpus: next.length === g.cards.length ? 'all' : next});
+  };
+  const n = chosen.length, used = g.uses.length;
+  return el('div', {class: 'deep-gpus'},
+    el('p', {class: 'deep-gpus-title'}, W.deep_gpus_title),
+    el('ul', {}, g.cards.map((c, i) => {
+      const box = el('input', {type: 'checkbox', checked: chosen.includes(c.id) ? '' : null});
+      box.addEventListener('change', e => { e.stopPropagation(); pick(c.id, box.checked); });
+      return el('li', {}, el('label', {}, box, ' ',
+        fill(W.deep_gpu, {n: i, name: c.name, free: c.free_gb ?? '?'})));
+    })),
+    el('p', {class: 'muted deep-gpus-use'}, !used ? W.deep_gpus_unknown
+      : g.fits === false ? fill(W.deep_gpus_4bit, {uses: plural(used, 'gpus')})
+      : n === 1 ? W.deep_gpus_only
+      : used === 1 ? fill(W.deep_gpus_one, {chosen: plural(n, 'gpus')})
+      : fill(W.deep_gpus_split, {uses: used, chosen: plural(n, 'gpus')})));
+}
 function deepPanelView(id, ml) {
   const d = ml?.deep_lessons || {lessons: [], on: 0, unread: 0};
   const halt = () => { if (countdown) { stopCountdown(); render(); } };
@@ -486,6 +512,7 @@ function deepPanelView(id, ml) {
     d.lessons.length
       ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, deepLessonGroups(id, d.lessons))
       : el('p', {class: 'empty'}, W.deep_none),
+    deepGpus(id, ml?.gpus, halt),
     start,
     el('div', {class: 'deep-foot'},
       el('button', {type: 'button', class: 'deep-edit', onclick: e => { e.stopPropagation(); stopCountdown(); deepPick = !deepPick; editing = null; render(); }},
