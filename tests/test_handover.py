@@ -70,8 +70,12 @@ def users_server(tmp_path, monkeypatch):
     port = free_port()
     command = [str(binary), "-c", SERVER, "-m", "./model.gguf", "--port", str(port)]
     env = os.environ | {"USERS_OWN_SETTING": "kept"}
-    process = popen(command, cwd=folder, env=env, start_new_session=True)
-    assert wait_for(lambda: handover.port_taken(port))
+    log = tmp_path / "server.log"
+    with log.open("wb") as out:
+        process = popen(command, cwd=folder, env=env, start_new_session=True, stdout=out, stderr=subprocess.STDOUT)
+    assert wait_for(lambda: handover.port_taken(port)), (
+        f"fake server exit={process.poll()}: {log.read_text(errors='replace')[-2000:]}"
+    )
     yield SimpleNamespace(process=process, port=port, command=command, folder=folder)
     for p in [process]:
         if p.poll() is None:
