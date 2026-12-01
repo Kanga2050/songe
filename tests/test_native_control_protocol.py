@@ -5,6 +5,7 @@ import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -38,7 +39,7 @@ def endpoint():
     try:
         url = f"http://127.0.0.1:{server.server_port}"
         source = HTTP_SOURCE.replace("http://127.0.0.1:8000", url).replace("http://127.0.0.1:7613", url)
-        namespace = {"json": json, "urllib": urllib}
+        namespace = {"json": json, "urllib": SimpleNamespace(request=urllib.request)}
         exec(compile(source, "staged-http-helper", "exec"), namespace)
         yield namespace["call"]
     finally:
