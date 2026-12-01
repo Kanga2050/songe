@@ -6,7 +6,6 @@ never its step-by-step source, which the model copied).
 
 import copy
 
-
 TOPICS = [
     "a todo-list command-line tool", "an invoice calculator", "a weather data importer",
     "a recipe website backend", "a bank account library", "a log file analyzer",
