@@ -494,6 +494,12 @@ function handoverNote(h) {
       el('button', {type: 'button', class: 'notice-action', onclick: () => {
         if (window.confirm(fill(W.handover_confirm, {server: h.server}))) control('handover', {accept: true}); }}, W.handover_yes),
       el('button', {type: 'button', class: 'text-action', onclick: close}, W.handover_no)), x);
+  // After Not now: the Dream waits, and says why, with the offer one click away.
+  if (h.state === 'declined') return el('div', {class: 'notice handover', role: 'status', 'data-failure': 'false'},
+    el('p', {}, fill(W.handover_waiting, {server: h.server})),
+    el('p', {class: 'report-actions'},
+      el('button', {type: 'button', class: 'notice-action', onclick: () => {
+        if (window.confirm(fill(W.handover_confirm, {server: h.server}))) control('handover', {accept: true}); }}, W.handover_yes)));
   if (h.state === 'blocked') return el('div', {class: 'notice handover', role: 'status', 'data-failure': 'true'},
     el('p', {}, fill(W.handover_blocked, {server: h.server, reason: h.blocker})),
     h.fix ? el('p', {class: 'handover-command'}, el('code', {}, h.fix)) : null, x);

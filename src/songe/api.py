@@ -995,6 +995,10 @@ def api_routes(config, store, scheduler=None, *, release=None):
                     kind = payload.get("kind", "deep")
                     if kind not in {"quick", "deep"}:
                         raise ValueError("kind: quick | deep")
+                    if kind == "deep":
+                        from .upstream.handover import asked_again
+
+                        await asyncio.to_thread(asked_again, store)
                     return JSONResponse(
                         {"ok": True, "kind": kind} | await scheduler.dream(model, kind)
                     )

@@ -268,13 +268,15 @@ _FOUND = {"at": 0.0, "value": None}
 
 
 def offer(config, store, reason, *, max_age=30.0, find=inspect):
-    """What the page shows about the user's own server: the offer to take it
-    over while a Dream waits for the memory it holds, or how the last
-    handover went. None otherwise. The process scan is cached (max_age)."""
+    """What the page shows about the user's own server while a Dream waits
+    for the memory it holds: the offer to run it ("offered"), or, after Not
+    now, the plain reason with a way to say yes after all ("declined"); else
+    how the last handover went. None otherwise. Not now lasts until the user
+    presses Dream again (asked_again). The process scan is cached (max_age)."""
     result = store.get("handover")
-    if result and result.get("state") != "offered":
+    if result and result.get("state") not in {"offered", "declined"}:
         return result
-    if not candidate(config) or store.get("handover_declined"):
+    if not candidate(config):
         return None
     if not str(reason or "").startswith("Waiting for free memory"):
         return None
@@ -282,7 +284,17 @@ def offer(config, store, reason, *, max_age=30.0, find=inspect):
     if _FOUND["value"] is None or now - _FOUND["at"] >= max_age:
         _FOUND.update(at=now, value=find(config) or False)
     running = _FOUND["value"]
-    return {"state": "offered", **running.summary()} if running else None
+    if not running:
+        return None
+    state = "declined" if store.get("handover_declined") else "offered"
+    return {"state": state, **running.summary()}
+
+
+def asked_again(store):
+    """A pressed Dream asks again: Not now meant not now, not never.
+    Automatic Dreams do not; they wait, saying why."""
+    if store.get("handover_declined"):
+        store.set("handover_declined", None)
 
 
 async def take_over(config, store, root, scheduler=None, *, find=inspect, stop_server=stop,

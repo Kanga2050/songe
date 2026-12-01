@@ -560,6 +560,7 @@
   "handover_how": "Songe can run it for you: the same command, on the same port, paused while a Dream trains",
   "handover_yes": "Let Songe run it",
   "handover_no": "Not now",
+  "handover_waiting": "Waiting · your {server} holds the memory a Deep Dream needs · stop it, or let Songe run it",
   "handover_confirm": "Songe will stop your {server} and start it again itself, with the same command, folder and settings, on the same port. It reloads the model, which can take a minute. songe uninstall gives it back. Go ahead?",
   "handover_blocked": "Songe cannot run your {server}: {reason}. To free the memory, run",
   "handover_failed": "Songe could not take over your {server} ({error}); it is running as before",

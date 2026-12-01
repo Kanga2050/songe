@@ -179,8 +179,12 @@ def test_the_offer_appears_only_while_a_dream_waits_for_memory(config, users_ser
     offered = handover.offer(config, store, "Waiting for free memory: available=1 bytes")
     assert offered["state"] == "offered" and offered["server"] == "llama-server"
     assert offered["command"].endswith(f"--port {users_server.port}")
-    store.set("handover_declined", 1.0)  # Not now: not asked again
-    assert handover.offer(config, store, "Waiting for free memory") is None
+    store.set("handover_declined", 1.0)  # Not now: the Dream waits, saying why
+    waiting = handover.offer(config, store, "Waiting for free memory")
+    assert waiting["state"] == "declined" and waiting["server"] == "llama-server"
+    assert handover.offer(config, store, "Will sleep when idle") is None
+    handover.asked_again(store)  # a pressed Dream asks again
+    assert handover.offer(config, store, "Waiting for free memory")["state"] == "offered"
     handover._FOUND.update(at=0.0, value=None)
 
 
