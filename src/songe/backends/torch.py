@@ -386,10 +386,12 @@ class TorchBackend:
         if value not in {"auto", "on", "off"}:
             raise ValueError(f"Expected auto, on or off, not {value!r}")
         if value == "auto":
+            # On when the base barely fits: loaded in 4-bit, or split over
+            # GPUs (a 27B in bf16 leaves ~4 GB a card on 2x32 GB, where fp32
+            # AdamW states alone would take ~7 GB).
             device = getattr(self, "device", None)
-            return bool(getattr(self, "quantized", False)) and (
-                device is not None and device.type == "cuda"
-            )
+            tight = bool(getattr(self, "quantized", False)) or bool(getattr(self, "split", False))
+            return tight and (device is not None and device.type == "cuda")
         return value == "on"
 
     def _option(self, name):
@@ -432,6 +434,8 @@ class TorchBackend:
     def head_device(self):
         """Where the output head runs, and so where logits are: the last GPU
         when the layers are split, else the device."""
+        if not getattr(self, "split", False):
+            return self.device
         head = self._causal().get_output_embeddings()
         return head.weight.device if head is not None else self.device
 
@@ -1102,7 +1106,11 @@ class TorchBackend:
         parameters = [p for p in self.model.parameters() if p.requires_grad]
         choice = self._option("optimizer")
         if choice == "auto":
-            choice = "paged_adamw_8bit" if self._auto("auto") else "adamw"
+            choice = (
+                "paged_adamw_8bit"
+                if self._auto("auto") and importlib.util.find_spec("bitsandbytes")
+                else "adamw"
+            )
         if choice == "paged_adamw_8bit":
             # Two 8-bit states per adapter weight instead of two fp32 ones, in
             # paged memory that spills to host RAM under a spike rather than
