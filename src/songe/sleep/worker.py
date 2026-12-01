@@ -1094,7 +1094,12 @@ def run(
         preserved = journal.unit(
             "preservation-states", lambda: preservation.recorded(store)
         ) if config.learning == "dreams" else []
-        preserved_before = {s["id"]: preservation.reference(s) for s in preserved}
+        # The recording defines what should be preserved, but both versions
+        # answer now under the same policy: a stochastic logged reply must
+        # not be compared directly with a deterministic candidate.
+        preserved_before = judged.answers(
+            backend, journal, preserved, "preservation-before", check, kept_as=kept_incumbent
+        ) if preserved else {}
         before_answers = {}
         # The user is served the version in use with the Quick Dream notes in
         # the prompt, so that is what it answers with here. The candidate

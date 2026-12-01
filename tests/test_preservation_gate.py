@@ -37,8 +37,13 @@ def test_native_gate_rejects_losses_even_when_every_new_lesson_moment_wins(dream
     config, store = dreams
     monkeypatch.setattr(gate, "choose_scale", REAL_CHOOSE_SCALE)
     monkeypatch.setattr(preservation, "recorded", lambda *a, **kw: states())
-    monkeypatch.setattr(judged, "answers", lambda backend, journal, steps, *a, **kw:
-                        {s["id"]: {"text": "80", "tool_calls": [], "valid": True} for s in steps})
+    answered = []
+
+    def answers(backend, journal, steps, name, check, **kw):
+        answered.append((name, kw.get("notes", "")))
+        return {s["id"]: {"text": "80", "tool_calls": [], "valid": True} for s in steps}
+
+    monkeypatch.setattr(judged, "answers", answers)
     monkeypatch.setattr(judged, "learned_lessons", lambda *a, **kw: [])
 
     def verdicts(backend, journal, steps, before, after, name, check, **kw):
@@ -50,6 +55,8 @@ def test_native_gate_rejects_losses_even_when_every_new_lesson_moment_wins(dream
     record = store.nights()[-1]["record"]
     assert not any(row["accepted"] for row in record["scale_evaluations"].values()), "Adopted despite existing behavior losses"
     assert record["preservation"]
+    assert ("preservation-before", "") in answered
+    assert ("preservation-scale-1.0", "") in answered
     assert all("Existing behavior lost" in row["reason"] for row in record["scale_evaluations"].values())
 
 
