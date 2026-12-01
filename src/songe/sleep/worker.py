@@ -706,6 +706,21 @@ def run(
                 record["reason"] = "Waiting for learnable experience"
                 store.night(night, status="waiting", record=record)
                 return record
+            if config.learning == "dreams" and config.preservation_replay:
+                from . import preservation
+
+                # Freeze both sides before training. The fixed partition is
+                # by whole conversation, so no held-out continuation echoes
+                # an answer that the replay objective has already seen.
+                journal.unit("preservation-states", lambda: preservation.recorded(store))
+                replay = journal.unit(
+                    "preservation-replay", lambda: preservation.replay(store, backend.tokenizer, config)
+                )
+                replay = admission.admit(replay, backend.tokenizer, full_context=True)
+                replay_conversations = {s["conversation"] for s in replay}
+                heldout = [s for s in heldout if s["conversation"] not in replay_conversations]
+                pool += replay
+                record["preservation_replay"] = len(replay)
             usable = []
             for step in admission.admit(heldout, backend.tokenizer, full_context=True):
                 check()

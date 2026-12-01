@@ -206,6 +206,7 @@ class Config:
     rebuild_drift_fraction: float = 0.9  # rebuild before the configured gate limit
     rebuild_retired_fraction: float = 0.5  # majority of evidence has expired
     replay_fraction: float = 0.25  # reserve a quarter of samples for old evidence
+    preservation_replay: int = 0  # opt-in recorded incumbent replies per Dream, at most eight
     # Candidate strengths, tried largest first; the first that passes is used.
     wake_scales: tuple = (1.0, 0.5)
     kept_versions: int = 3  # older versions that stay restorable
@@ -337,6 +338,8 @@ class Config:
         return model_config(cls.load(root), Store(root), model)
 
     def validate(self):
+        if type(self.preservation_replay) is not int or not 0 <= self.preservation_replay <= 8:
+            raise ValueError("preservation_replay must be an integer from 0 to 8")
         import re
 
         if not isinstance(self.replace_loaded_model, bool):
@@ -488,7 +491,7 @@ TRAINING_KEYS = (
     "forced_target_loss", "forced_tokens", "retention_weight", "contrast_kl_only",
     "beta", "teacher_top_k", "max_sequence", "response_tokens",
     "hindsight_tokens", "teacher_chunk", "token_chunk",
-    "anchor_fraction", "replay_fraction",
+    "anchor_fraction", "replay_fraction", "preservation_replay",
     "min_heldout", "min_drift", "general_drift_limit", "gate_confidence",
     "repetition_ngram", "wake_scales",
 )
@@ -517,6 +520,8 @@ def training_fingerprint(config):
     from .steps import digest
 
     settings = {k: getattr(config, k) for k in TRAINING_KEYS}
+    if not config.preservation_replay:
+        settings.pop("preservation_replay", None)
     # The neutral default leaves the previous objective unchanged. Keep its
     # signature so adding this option does not discard an interrupted night.
     if config.retention_weight == 1.0:

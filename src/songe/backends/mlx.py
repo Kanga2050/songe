@@ -493,7 +493,7 @@ class Backend:
         spans = [(s, min(s + chunk, len(y))) for s in range(0, len(y), chunk)]
         # Hindsight steps learn from this cycle's teacher; general anchors keep
         # the original base as teacher, with no hindsight.
-        teacher_context = self.teacher() if step.get("hindsight") else self.base()
+        teacher_context = self.teacher() if step.get("hindsight") or step.get("preservation") else self.base()
         teacher_h = self.teacher_hidden(teacher_prompt, y, teacher_context)
         with self.base():
             teacher_logits = [

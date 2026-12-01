@@ -81,6 +81,15 @@ def reference(step):
     return {"text": step["teacher_answer"]["content"], "tool_calls": [], "valid": True}
 
 
+def replay(store, tokenizer, config):
+    """A bounded new pool unit; complete answers only, disjoint conversations
+    from the preservation test. Neither new hindsight nor a lesson note."""
+    return [s | {"split": "train", "signal_id": "preservation", "practice": False}
+            for s in recorded(store, checking=False, limit=config.preservation_replay)
+            if len(tokenizer.encode(s["teacher_answer"]["content"], add_special_tokens=False))
+            + 8 < config.forced_tokens] if config.preservation_replay else []
+
+
 def check(rows):
     """A separate veto: new-lesson wins cannot offset existing behavior loss.
     Reuse the judged gate's noise allowance, with independent conversations
