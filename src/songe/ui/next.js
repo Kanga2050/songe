@@ -444,6 +444,8 @@ async function setAutoStart(on) {
   if (!r.ok) say(fill(W.control_failed, {error: (await r.json().catch(() => ({}))).error || failed(r)}), true);
   refresh();
 }
+// Lessons the user turned off (not those left out for another reason).
+const offCount = d => d.lessons.filter(l => l.off).length;
 // This model's own lessons, then each imported model's under its name.
 function deepLessonGroups(id, lessons) {
   const own = lessons.filter(l => !l.from), from = [...new Set(lessons.filter(l => l.from).map(l => l.from))];
@@ -486,7 +488,7 @@ function deepPanelView(id, ml) {
     start,
     el('div', {class: 'deep-foot'},
       el('button', {type: 'button', class: 'deep-edit', onclick: e => { e.stopPropagation(); stopCountdown(); deepPick = !deepPick; editing = null; render(); }},
-        deepPick ? W.deep_pick_done : fill(W.deep_pick, {off: d.lessons.length - d.on ? fill(W.deep_off_count, {n: d.lessons.length - d.on}) : ''})),
+        deepPick ? W.deep_pick_done : fill(W.deep_pick, {off: offCount(d) ? fill(W.deep_off_count, {n: offCount(d)}) : ''})),
       el('label', {class: 'deep-auto'}, auto, ` ${W.deep_auto_start}`)));
   if (focusPanel) { focusPanel = false; setTimeout(() => dialog.focus(), 0); }
   // A wide dialog over the page; a click on the backdrop closes it.

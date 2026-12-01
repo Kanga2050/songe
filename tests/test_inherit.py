@@ -229,3 +229,26 @@ def test_not_now_hides_the_offer_until_a_new_lesson(config, store):
     assert inherit.offer(new)["lessons"] == 3
     # Hidden on one model only.
     assert inherit.offer(store.scoped("org/third"))["lessons"] == 3
+
+
+
+def test_off_or_removed_on_any_model_holds_for_a_lesson_on_several(config, store):
+    old, new = models(store)
+    third = store.scoped("org/third")
+    learned(old)
+    lessons.set_off(old, "r1", True)
+    # The same README lesson on a newer model, not turned off there: offered
+    # once, from the newer model, and still off (the user's choice holds).
+    add_signal(third, "r9", READMES, exchanges={"7": 7}, session="s7")
+    offered = inherit.offer(new)["models"]
+    assert offered[0]["model"] == "org/third"
+    readme = next(lesson for m in offered for lesson in m["lessons"] if lesson["text"] == READMES)
+    assert readme["off"] is True and sum(lesson["text"] == READMES for m in offered for lesson in m["lessons"]) == 1
+    inherit.import_lessons(new)
+    assert "r9" in lessons.off_ids(new)
+    # Removed as a preference on the older model: not offered from the newer one either.
+    other, newest = store.scoped("org/other"), store.scoped("org/newest")
+    add_signal(other, "t1", TABS, exchanges={"20": 20}, session="s20")
+    add_signal(newest, "t2", TABS, exchanges={"21": 21}, session="s21")
+    other.set(quick.KEY, quick.state(other) | {"removed": [TABS]})
+    assert inherit.offer(new) is None  # nothing else was left to offer

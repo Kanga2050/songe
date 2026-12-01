@@ -60,24 +60,28 @@ def importable(store):
     mine = reading.signals(store)
     edits = lessons.choices(store)["edits"]
     taken = [s["lesson"] for s in mine if s.get("lesson")] + list(edits.values())
-    removed = list(quick.state(store)["removed"])
-    out = []
-    for source in sources(store):
-        gone = removed + list(quick.state(source)["removed"])
+    others = sources(store)
+    # Removed on any model, never offered: not from another model either.
+    gone = list(quick.state(store)["removed"]) + [r for source in others for r in quick.state(source)["removed"]]
+    out, offered = [], []  # offered: [ids, texts, [cluster, off]]
+    for source in others:
         found = []
         for group, off in lessons.lesson_groups(source, lessons.kept_scenes(source), trained=True):
             ids = {s["id"] for s in group}
             texts = {s["lesson"] for s in group} | {s.get("lesson_read") or s["lesson"] for s in group}
-            if ids & taken_ids:
+            if ids & taken_ids or any(quick.similar(t, other) for t in texts for other in taken + gone):
                 continue
-            if any(quick.similar(t, other) for t in texts for other in taken + gone):
+            same = next((o for o in offered if ids & o[0] or any(quick.similar(t, u) for t in texts for u in o[1])), None)
+            if same:
+                # Offered once, from the newest model; turned off on any, it comes over off.
+                same[2][1] = same[2][1] or off
                 continue
-            taken_ids |= ids
-            taken += list(texts)
-            found.append((group, off))
+            entry = [group, off]
+            offered.append([ids, texts, entry])
+            found.append(entry)
         if found:
             out.append((source, found))
-    return out
+    return [(source, [tuple(entry) for entry in found]) for source, found in out]
 
 
 _OFFERED = {}  # (root, learner) -> (fingerprint, offer)
