@@ -73,7 +73,8 @@ def users_server(tmp_path, monkeypatch):
     log = tmp_path / "server.log"
     with log.open("wb") as out:
         process = popen(command, cwd=folder, env=env, start_new_session=True, stdout=out, stderr=subprocess.STDOUT)
-    assert wait_for(lambda: handover.port_taken(port)), (
+    # A cold Python on a CI macOS runner took over 10 s to listen.
+    assert wait_for(lambda: handover.port_taken(port), 60), (
         f"fake server exit={process.poll()}: {log.read_text(errors='replace')[-2000:]}"
     )
     yield SimpleNamespace(process=process, port=port, command=command, folder=folder)
@@ -126,7 +127,7 @@ def test_a_yes_stops_it_and_songe_runs_the_same_command_on_the_same_port(config,
     # Uninstall gives it back: started again as it was.
     process = handover.give_back(saved, root, tmp_path / "back.log")
     try:
-        assert wait_for(lambda: handover.port_taken(users_server.port))
+        assert wait_for(lambda: handover.port_taken(users_server.port), 60)
         assert process.args == users_server.command
     finally:
         process.kill()
@@ -144,7 +145,7 @@ def test_if_the_takeover_fails_the_users_server_is_started_again(config, users_s
     monkeypatch.setattr(handover, "taken_over", broken)
     result = asyncio.run(handover.take_over(config, store, root, restart_service=lambda: None))
     assert "started again" in result["error"]
-    assert wait_for(lambda: handover.port_taken(users_server.port))  # theirs again
+    assert wait_for(lambda: handover.port_taken(users_server.port), 60)  # theirs again
     assert store.data["handover"]["state"] == "failed"
     assert Config.load(root).server_handover == {}
     found = handover.inspect(config)
