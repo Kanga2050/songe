@@ -21,9 +21,9 @@ def admission(config, store, monkeypatch):
     config.server_owned = True
     config.calibration_available = True
     config.max_sequence = 529
-    store.set("calibration", {"rows": [{"sequence": 529, "host_peak_bytes": 6 * GB}]})
+    store.set("calibration", {"rows": [{"sequence": 529, "host_peak_bytes": 6 * GB, "step_seconds": 1}]})
     store.set("requested_sleep", True)
-    state = SimpleNamespace(owned=True, parked=False, released=True, busy=False)
+    state = SimpleNamespace(owned=True, parked=False, released=True, busy=False, roomy=False)
     busy = Snapshot(188 * GB, 170 * GB, vram=(Accel("cuda", "GPU", 96 * GB, 11 * GB),))
     free = Snapshot(188 * GB, 176 * GB, vram=(Accel("cuda", "GPU", 96 * GB, 95 * GB),))
     observations = []
@@ -48,7 +48,7 @@ def admission(config, store, monkeypatch):
     monkeypatch.setattr(schedule, "probe", lambda _platform: schedule.Probes(True, 1800, 0, 188, 170, True))
 
     def snapshot(_platform):
-        sample = free if state.parked and state.released else busy
+        sample = free if state.roomy or (state.parked and state.released) else busy
         observations.append((state.parked, sample))
         return sample
 
@@ -133,3 +133,22 @@ def test_vllm_ownership_requires_a_live_supervised_process(config):
     assert not server.owns_server()
     server.supervisor.process = None
     assert not server.owns_server()
+
+
+async def test_training_that_fits_beside_serving_keeps_the_server(admission):
+    a = admission
+    a.state.roomy = True
+    await a.scheduler.tick()
+    a.upstream.park.assert_not_awaited()
+    a.spawn.assert_awaited_once()
+    a.scheduler.restore.assert_not_awaited()
+    await a.scheduler.guard_task
+    a.scheduler.worker_err.close()
+
+
+async def test_an_inflight_request_prevents_parking(admission):
+    a = admission
+    a.scheduler.in_flight["base"] = 1
+    await a.scheduler.tick()
+    a.upstream.park.assert_not_awaited()
+    a.spawn.assert_not_awaited()
