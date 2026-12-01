@@ -718,7 +718,9 @@ def run(
                 )
                 replay = admission.admit(replay, backend.tokenizer, full_context=True)
                 replay_conversations = {s["conversation"] for s in replay}
-                heldout = [s for s in heldout if s["conversation"] not in replay_conversations]
+                linked = preservation.sessions(store)
+                heldout = [s for s in heldout if s.get("practice") or
+                           linked.get(s.get("source_id"), s["conversation"]) not in replay_conversations]
                 pool += replay
                 record["preservation_replay"] = len(replay)
             usable = []

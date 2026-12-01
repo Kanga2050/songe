@@ -17,6 +17,13 @@ def for_check(conversation):
     return int(digest(conversation)[:8], 16) % 3 == 0
 
 
+def sessions(store):
+    from ..reading.timeline import sessions as linked
+
+    with store.connect() as db:
+        return {exchange: session for session, ids in linked(db).items() for exchange in ids}
+
+
 def recorded(store, *, checking=True, limit=LIMIT):
     """Complete replies from this learner's incumbent, with the exact client
     context. Negative feedback, tools, unlinked and non-text states are out.
@@ -43,11 +50,13 @@ def recorded(store, *, checking=True, limit=LIMIT):
                 complete.add(exchange)
         except (ValueError, TypeError, AttributeError):
             continue
+    linked = sessions(store)
     candidates = []
     for step in store.active_steps():
         if step.get("source_id") not in complete or step.get("source_id") in blamed:
             continue
-        if for_check(step["conversation"]) != checking or step.get("tools"):
+        conversation = linked.get(step.get("source_id"), step["conversation"])
+        if for_check(conversation) != checking or step.get("tools"):
             continue
         action = step.get("action") or {}
         context = step.get("context") or []
@@ -56,12 +65,16 @@ def recorded(store, *, checking=True, limit=LIMIT):
             continue
         if not context or any(not isinstance(m.get("content"), str) for m in context):
             continue
+        last_user = next((m["content"] for m in reversed(context) if m.get("role") == "user"), "")
+        if len(last_user) < 80:
+            continue
         # Bound the complete comparison instead of clipping off an answer's
         # source references, or the part of its context that supports them.
         if not 80 <= sum(len(m["content"]) for m in context) <= 12000 or len(text) > 6000:
             continue
         candidates.append(step | {
             "id": "preserve:" + step["id"], "split": "preservation",
+            "conversation": conversation,
             "hindsight": [], "preservation": True,
             "teacher_answer": {"content": text, "finished": True},
         })
