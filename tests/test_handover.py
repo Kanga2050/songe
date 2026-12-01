@@ -44,18 +44,33 @@ def wait_for(check, seconds=10):
     return False
 
 
+REAL_POPEN = subprocess.Popen
+
+
 @pytest.fixture
-def users_server(tmp_path):
-    """A process named llama-server, started by "the user" in their own folder."""
+def users_server(tmp_path, monkeypatch):
+    """A process named llama-server, started by "the user" in their own folder.
+
+    Its argv[0] is a path named llama-server (what Songe recognises) while
+    the real interpreter runs it: started through a symlink, a relocatable
+    Python cannot always find its standard library (macOS CI). Songe starting
+    the same command again (give_back, a failed takeover) is run the same way."""
     binary = tmp_path / "bin" / "llama-server"
     binary.parent.mkdir()
     binary.symlink_to(sys.executable)
+
+    def popen(command, *args, **kwargs):
+        if command and command[0] == str(binary):
+            kwargs.setdefault("executable", sys.executable)
+        return REAL_POPEN(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
     folder = tmp_path / "models"
     folder.mkdir()
     port = free_port()
     command = [str(binary), "-c", SERVER, "-m", "./model.gguf", "--port", str(port)]
     env = os.environ | {"USERS_OWN_SETTING": "kept"}
-    process = subprocess.Popen(command, cwd=folder, env=env, start_new_session=True)
+    process = popen(command, cwd=folder, env=env, start_new_session=True)
     assert wait_for(lambda: handover.port_taken(port))
     yield SimpleNamespace(process=process, port=port, command=command, folder=folder)
     for p in [process]:
