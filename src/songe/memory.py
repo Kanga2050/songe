@@ -47,16 +47,58 @@ def linux_mlx_accelerator():
     raise OSError("MLX training requires a verified Apple unified-memory GPU on Linux")
 
 
+def same_gpu(a, b):
+    """GPU UUIDs as NVML writes them ("GPU-1a2b...") and as torch does ("1a2b...")."""
+    def norm(value):
+        value = str(value).strip().lower()
+        return value[4:] if value.startswith("gpu-") else value
+
+    return bool(a) and bool(b) and norm(a) == norm(b)
+
+
+def chosen_gpus(gpus, count, uuid_of):
+    """Positions (0..count-1, in the order torch numbers the visible GPUs)
+    that torch_options.gpus names: "all", or a list of positions and UUIDs.
+    uuid_of(position) gives that GPU's UUID. Training-side and telemetry-side
+    both resolve the choice through this one function."""
+    if gpus in (None, "all"):
+        return list(range(count))
+    if isinstance(gpus, (str, int)):
+        gpus = [gpus]
+    chosen = []
+    for gpu in gpus:
+        if isinstance(gpu, int) or (isinstance(gpu, str) and gpu.isdigit()):
+            position = int(gpu)
+            if not 0 <= position < count:
+                raise OSError(f"GPU {gpu} is not one of the {count} visible GPUs")
+        else:
+            matches = [i for i in range(count) if same_gpu(uuid_of(i), gpu)]
+            if len(matches) != 1:
+                raise OSError(f"GPU {gpu} is not visible")
+            position = matches[0]
+        if position not in chosen:
+            chosen.append(position)
+    if not chosen:
+        raise OSError("No GPU chosen for training")
+    return chosen
+
+
 class TrainingPlatform:
-    """Probe only the device the backend selects, preserving missing sensors."""
+    """Probe only the devices the backend trains on, preserving missing sensors.
+
+    An explicit torch_options.device ("cuda:1") is one GPU, as before. Left
+    to "auto", training uses the GPUs torch_options.gpus names ("all" by
+    default), and every one of them is watched."""
 
     def __init__(self, platform, config):
         self.platform, self.name = platform, platform.name
         self._songe_accelerators = set()
         self.linux_mlx = self.name == "linux" and config.backend == "mlx"
+        self.indices, self.chosen = [], []
         if self.linux_mlx:
             return
         requested = config.torch_options.get("device", "auto")
+        gpus = config.torch_options.get("gpus", "all")
         devices = platform.accelerators() if platform.name != "darwin" else []
         if requested.startswith("xpu"):
             raise ValueError(
@@ -87,31 +129,54 @@ class TrainingPlatform:
         # device to look up: read as one, "-1" matched no identifier and
         # raised before the lines below that handle it were reached.
         hidden = kind == "cuda" and visible in {"", "-1"}
-        if visible and requested != "cpu" and not hidden:
-            tokens = visible.split(",")
-            if index >= len(tokens):
+        tokens = visible.split(",") if visible and requested != "cpu" and not hidden else None
+
+        def telemetry(position):
+            """The telemetry index (nvidia-smi's, PCI order) of the GPU torch
+            numbers position. Torch is told to number by PCI bus too
+            (CUDA_DEVICE_ORDER), so without a visible list they agree."""
+            if tokens is None:
+                return position
+            if position >= len(tokens):
                 raise OSError("Selected accelerator is outside the visible device list")
-            if tokens[index].isdigit():
-                index = int(tokens[index])
-            else:
-                matches = [
-                    i
-                    for i, a in enumerate(candidates)
-                    if a.identifier and a.identifier.startswith(tokens[index])
-                ]
-                if len(matches) != 1:
-                    raise OSError("Visible accelerator memory telemetry is unavailable")
-                index = matches[0]
+            if tokens[position].isdigit():
+                return int(tokens[position])
+            matches = [
+                i
+                for i, a in enumerate(candidates)
+                if a.identifier and a.identifier.startswith(tokens[position])
+            ]
+            if len(matches) != 1:
+                raise OSError("Visible accelerator memory telemetry is unavailable")
+            return matches[0]
+
         if hidden:
             candidates = []
             if requested == "auto":
                 kind = "cpu"
-        self.index = index
-        self.selected = (
-            (kind, candidates[index].identifier or candidates[index].name)
-            if index < len(candidates)
-            else None
-        )
+        if requested == "auto" and kind in {"cuda", "rocm"} and candidates:
+            count = len(tokens) if tokens is not None else len(candidates)
+
+            def uuid_of(position):
+                i = telemetry(position)
+                return candidates[i].identifier if i < len(candidates) else None
+
+            positions = chosen_gpus(gpus, count, uuid_of)
+        else:
+            positions = [index]
+        self.positions = positions
+        for position in positions:
+            if kind not in {"cuda", "rocm"} and not candidates:
+                break
+            i = telemetry(position) if kind in {"cuda", "rocm"} else position
+            if i >= len(candidates):
+                self.indices, self.chosen = [], []
+                break
+            self.indices.append(i)
+            self.chosen.append((kind, candidates[i].identifier or candidates[i].name))
+        # The first chosen GPU, for callers that name one device.
+        self.index = self.indices[0] if self.indices else index
+        self.selected = self.chosen[0] if self.chosen else None
         if kind in {"cuda", "rocm"} and self.selected is None:
             raise OSError("Selected accelerator memory telemetry is unavailable")
 
@@ -127,13 +192,13 @@ class TrainingPlatform:
         devices = [
             a for a in self.platform.accelerators() if a.kind == self.selected[0]
         ]
-        devices = [devices[self.index]] if self.index < len(devices) else []
-        devices = [
-            a for a in devices if (a.kind, a.identifier or a.name) == self.selected
-        ]
-        if not devices:
-            raise OSError("Selected accelerator memory telemetry is unavailable")
-        return devices
+        found = []
+        for i, identity in zip(self.indices, self.chosen, strict=True):
+            if i < len(devices) and (devices[i].kind, devices[i].identifier or devices[i].name) == identity:
+                found.append(devices[i])
+            else:
+                raise OSError("Selected accelerator memory telemetry is unavailable")
+        return found
 
     def __getattr__(self, name):
         return getattr(self.platform, name)
