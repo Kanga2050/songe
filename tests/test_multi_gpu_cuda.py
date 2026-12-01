@@ -22,7 +22,7 @@ def open_backend(path, gpus):
     from songe.backends.torch import TorchBackend
 
     config = torch_config(path, device="auto")
-    config.torch_options = {"gpus": gpus}
+    config.torch_options = {"gpus": gpus, "split": "always"}  # tiny: it would fit on one
     return TorchBackend(config)
 
 

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from songe.memory import TrainingPlatform, chosen_gpus, snapshot
+from songe.memory import TrainingPlatform, chosen_gpus, gpus_needed, snapshot
 from songe.platform import Accel, Memory
 
 UUIDS = ["GPU-aaaa-1111", "GPU-bbbb-2222", "GPU-cccc-3333"]
@@ -14,10 +14,35 @@ def uuid_of(i):
     return UUIDS[i].removeprefix("GPU-")  # torch writes UUIDs without the prefix
 
 
-def test_all_is_every_visible_gpu_in_order_and_first_the_default():
+def test_all_is_the_default_and_every_visible_gpu_in_order():
     assert chosen_gpus("all", 3, uuid_of) == [0, 1, 2]
+    assert chosen_gpus(None, 2, uuid_of) == [0, 1]
     assert chosen_gpus("first", 3, uuid_of) == [0]
-    assert chosen_gpus(None, 2, uuid_of) == [0]
+
+
+def weights(path, bf16_bytes, **config):
+    """A model folder whose headers say it holds bf16_bytes of weights."""
+    import json
+
+    path.mkdir()
+    header = json.dumps({"w": {"dtype": "BF16", "shape": [bf16_bytes // 2], "data_offsets": [0, 0]}})
+    (path / "model.safetensors").write_bytes(len(header).to_bytes(8, "little") + header.encode())
+    (path / "config.json").write_text(json.dumps({"model_type": "llama", **config}))
+    return str(path)
+
+
+@pytest.mark.parametrize("size,used", [(900, 1), (1500, 2), (2500, 3), (9000, 3)])
+def test_as_few_gpus_as_hold_the_model_in_bf16(tmp_path, size, used):
+    model = weights(tmp_path / "m", size)
+    assert gpus_needed(model, [1000, 1000, 1000]) == used
+    assert gpus_needed(model, [1000, 1000, 1000], split="always") == 3
+
+
+def test_models_that_cannot_be_split_yet_and_unknown_sizes_use_one(tmp_path):
+    fp8 = weights(tmp_path / "fp8", 9000, quantization_config={"quant_method": "fp8"})
+    packed = weights(tmp_path / "qfn", 9000, model_type="qwen4_exp")
+    for model in (fp8, packed, "", str(tmp_path / "missing")):
+        assert gpus_needed(model, [1000, 1000]) == 1
 
 
 def test_positions_and_uuids_name_the_same_gpus():
@@ -42,22 +67,25 @@ def three_cards(monkeypatch):
     return devices, platform
 
 
-def test_by_default_one_gpu_is_trained_on_and_watched(config, three_cards):
+def test_a_model_that_fits_one_gpu_is_trained_and_watched_there(config, three_cards, tmp_path):
     devices, platform = three_cards
+    config.model = weights(tmp_path / "small", 800)
     assert snapshot(TrainingPlatform(platform, config)).vram == (devices[0],)
 
 
-def test_all_trains_on_and_watches_every_gpu(config, three_cards):
+def test_a_bigger_model_trains_on_and_watches_the_gpus_it_needs(config, three_cards, tmp_path):
     devices, platform = three_cards
-    config.torch_options = {"gpus": "all"}
+    config.model = weights(tmp_path / "big", 1800)  # two GPUs' worth
     chosen = TrainingPlatform(platform, config)
-    assert chosen.indices == [0, 1, 2]
-    assert snapshot(chosen).vram == tuple(devices)
+    assert chosen.indices == [0, 1]
+    assert snapshot(chosen).vram == tuple(devices[:2])
+    config.torch_options = {"split": "always"}
+    assert TrainingPlatform(platform, config).indices == [0, 1, 2]
 
 
 def test_the_chosen_gpus_are_the_ones_watched(config, three_cards):
     devices, platform = three_cards
-    config.torch_options = {"gpus": ["GPU-cccc-3333", 0]}
+    config.torch_options = {"gpus": ["GPU-cccc-3333", 0], "split": "always"}
     chosen = TrainingPlatform(platform, config)
     assert chosen.indices == [2, 0]
     assert snapshot(chosen).vram == (devices[2], devices[0])
@@ -76,7 +104,7 @@ def test_positions_follow_the_visible_list(config, three_cards, monkeypatch):
     """With CUDA_VISIBLE_DEVICES torch numbers only the listed cards."""
     devices, platform = three_cards
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,GPU-aaaa")
-    config.torch_options = {"gpus": "all"}
+    config.torch_options = {"split": "always"}
     chosen = TrainingPlatform(platform, config)
     assert chosen.indices == [2, 0]
     config.torch_options = {"gpus": [1]}
@@ -101,7 +129,6 @@ def test_select_devices_resolves_like_the_guard():
     )
     devices = select_devices(torch, TorchOptions(gpus=["GPU-cccc-3333", 0]))
     assert [(d.type, d.index) for d in devices] == [("cuda", 2), ("cuda", 0)]
-    assert len(select_devices(torch, TorchOptions(gpus="all"))) == 3
-    assert [d.index for d in select_devices(torch, TorchOptions())] == [0]
+    assert len(select_devices(torch, TorchOptions())) == 3  # allowed; the backend then uses as few as needed
     one = select_devices(torch, TorchOptions(device="cuda:1"))
     assert [d.type for d in one] == ["cuda:1"]  # passed through as asked

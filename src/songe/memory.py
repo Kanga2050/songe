@@ -56,14 +56,65 @@ def same_gpu(a, b):
     return bool(a) and bool(b) and norm(a) == norm(b)
 
 
+def trains_on_one_gpu(model):
+    """Models whose weights cannot be split over GPUs yet: packed experts
+    (Inkling-2, Flash-Next) and checkpoints stored quantized (FP8, NVFP4)."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    try:
+        raw = json.loads((Path(model) / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    if raw.get("quantization_config"):
+        return True
+    from .backends import packed_experts
+
+    return packed_experts.supports(
+        SimpleNamespace(model_type=raw.get("model_type"), quantization_config=None)
+    )
+
+
+def gpus_needed(model, totals, fraction=1.0, split="auto"):
+    """How many of the chosen GPUs (totals: each one's memory, in order) a
+    Deep Dream trains on: as few as hold the model's weights in bf16, so a
+    model that fits on one GPU trains there as before; every chosen GPU when
+    none hold it (then in 4-bit) or split is "always". Decided from file
+    headers and total memory, never free memory, so the memory guard and the
+    trainer, in different processes and at different times, agree."""
+    count = len(totals)
+    if count <= 1 or split == "always":
+        return count
+    if split != "auto":
+        raise ValueError(f"split: auto or always, not {split!r}")
+    from pathlib import Path
+
+    if not model or not Path(model).is_dir() or trains_on_one_gpu(model):
+        return 1  # an unknown size or a model not yet split: one GPU, as before
+    try:
+        from .artifacts.storage import tensor_sizes
+
+        need = tensor_sizes(model, 1)[0]  # bf16 bytes: two per parameter
+    except Exception:  # noqa: BLE001 - unreadable: one GPU, as before
+        return 1
+    if not need:
+        return 1
+    held = 0
+    for used, total in enumerate(totals, 1):
+        held += total * fraction
+        if need <= held:
+            return used
+    return count
+
+
 def chosen_gpus(gpus, count, uuid_of):
     """Positions (0..count-1, in the order torch numbers the visible GPUs)
     that torch_options.gpus names: "all", or a list of positions and UUIDs.
     uuid_of(position) gives that GPU's UUID. Training-side and telemetry-side
     both resolve the choice through this one function."""
-    if gpus in (None, "first"):
+    if gpus == "first":
         return [0] if count else []
-    if gpus == "all":
+    if gpus in (None, "all"):
         return list(range(count))
     if isinstance(gpus, (str, int)):
         gpus = [gpus]
@@ -89,9 +140,9 @@ class TrainingPlatform:
     """Probe only the devices the backend trains on, preserving missing sensors.
 
     An explicit torch_options.device ("cuda:1") is one GPU, as before. Left
-    to "auto", training uses the GPUs torch_options.gpus names (the first
-    by default, "all" to split the model over every GPU), and every one of
-    them is watched."""
+    to "auto", training may use the GPUs torch_options.gpus names (all by
+    default) and uses as few of them as the model needs (gpus_needed); every
+    GPU it uses is watched."""
 
     def __init__(self, platform, config):
         self.platform, self.name = platform, platform.name
@@ -101,7 +152,8 @@ class TrainingPlatform:
         if self.linux_mlx:
             return
         requested = config.torch_options.get("device", "auto")
-        gpus = config.torch_options.get("gpus", "first")
+        gpus = config.torch_options.get("gpus", "all")
+        split = config.torch_options.get("split", "auto")
         devices = platform.accelerators() if platform.name != "darwin" else []
         if requested.startswith("xpu"):
             raise ValueError(
@@ -165,6 +217,16 @@ class TrainingPlatform:
                 return candidates[i].identifier if i < len(candidates) else None
 
             positions = chosen_gpus(gpus, count, uuid_of)
+            if len(positions) > 1:
+                totals = [candidates[telemetry(p)].memory_total for p in positions]
+                positions = positions[
+                    : gpus_needed(
+                        getattr(config, "model", ""),
+                        totals,
+                        getattr(config, "memory_fraction", 1.0),
+                        split,
+                    )
+                ]
         else:
             positions = [index]
         self.positions = positions

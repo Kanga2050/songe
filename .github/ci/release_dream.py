@@ -170,7 +170,8 @@ def dream():
         memory_fraction=MEMORY_FRACTION,
     )
     if GPUS > 1:
-        config.torch_options = {"gpus": "all"}
+        # Split even a model that fits on one GPU: this checks the split.
+        config.torch_options = {"gpus": "all", "split": "always"}
     store = Store(root)
     recorded = seed(store)
     result = worker.run(config, store, slice_seconds=TIMEOUT_MINUTES * 60)

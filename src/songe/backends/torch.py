@@ -27,11 +27,12 @@ UPDATES = ("update", "update_conv_state", "update_recurrent_state")
 class TorchOptions:
     # Options may be overridden with config.torch_options (dict or this class).
     device: str = "auto"
-    # With device "auto" on CUDA: the GPUs to train on. "first" (the default,
-    # one GPU as before), "all", or a list of positions (torch's numbering,
-    # PCI order) and UUIDs. Several GPUs split the model's layers between
-    # them (each holds part of the weights).
-    gpus: object = "first"
+    # With device "auto" on CUDA: the GPUs training may use, "all" (default),
+    # "first", or a list of positions (torch's numbering, PCI order) and
+    # UUIDs. It uses as few as hold the model ("auto"; memory.gpus_needed),
+    # splitting the layers between them, or every one ("always").
+    gpus: object = "all"
+    split: str = "auto"
     force_cpu: bool = False  # CPU training is an explicit choice, serving is fine.
     temperature: float = 0.8  # Match the MLX rollout sampler.
     top_p: float = 0.95
@@ -258,10 +259,19 @@ class TorchBackend:
         self.packed_experts = packed_experts.supports(model_config) and (
             self.device.type == "cuda"
         )
-        if self.packed_experts and len(self.devices) > 1:
-            # Packed experts are copied to one device per use; spreading
-            # them over several GPUs is not built yet.
-            self.devices = self.devices[:1]
+        if len(self.devices) > 1:
+            # As few GPUs as hold the model, decided as the memory guard
+            # decides (total memory, file headers): one when it fits there.
+            # Packed experts always stay on one (not spread yet).
+            from ..memory import gpus_needed
+
+            needed = 1 if self.packed_experts else gpus_needed(
+                config.model,
+                [torch.cuda.mem_get_info(d)[1] for d in self.devices],
+                config.memory_fraction,
+                self.options.split,
+            )
+            self.devices = self.devices[:needed]
         self.split = len(self.devices) > 1
         self.available_bytes = sum(free_memory(torch, d) for d in self.devices)
         if self.packed_experts:
