@@ -253,6 +253,28 @@ def test_a_wish_limited_to_now_is_not_a_standing_wish():
     assert P.turn_verdict(fy, "fiscal starts feb 1st!! FY27 ytd is from 2026-02-01 till today")[0] == "lasting"
 
 
+def test_a_remark_limited_to_this_machine_is_not_a_standing_wish():
+    from songe.reading import prompts as P
+
+    # Live (Qwen3.8-27B, an agent session): this remark became the lasting
+    # note "For backend tests: ignore DB failures on this machine."
+    said = "si falla por la db es normal en esta maquina, ignora eso"
+    for wish in ("For backend tests: ignore DB failures on this machine.", "Ignore DB failures in backend tests."):
+        assert P.turn_verdict({"standing": "yes", "kind": "once", "wish": wish}, said) == ("task", "")
+    for wish, message in [
+        ("Ignore failing database tests.", "if the db tests fail that's normal on this box, just ignore them"),
+        ("Ignore database connection errors.", "这台机器上数据库连不上是正常的，先别管"),
+        ("Ignore the DB test failures.", "auf diesem Rechner schlägt der DB-Test fehl, ignorier das"),
+        ("Ignore database startup errors.", "sur cette machine la base ne démarre pas, ignore ça"),
+    ]:
+        assert P.turn_verdict({"standing": "yes", "kind": "once", "wish": wish}, message) == ("task", "")
+    # A wish said to hold, or one with no place in it, still lasts.
+    always = {"standing": "yes", "kind": "once", "wish": "Run the tests with bash scripts/test.sh."}
+    assert P.turn_verdict(always, "always use bash scripts/test.sh on this machine")[0] == "lasting"
+    uv = {"standing": "yes", "kind": "once", "wish": "Use uv, not pip, in the backend."}
+    assert P.turn_verdict(uv, "uv add, no pip. siempre uv en backend")[0] == "lasting"
+
+
 def test_a_lasting_wish_beside_a_mention_of_today_is_kept():
     from songe.reading import prompts as P
 
@@ -736,7 +758,7 @@ def test_the_client_asks_for_a_plain_reply_the_way_a_user_does(store):
                     client=httpx.AsyncClient(transport=httpx.MockTransport(server)))
     messages = [{"role": "user", "content": "How do I add numpy?"}]
     first = asyncio.run(reader.reply(messages, max_tokens=384))
-    assert first == {"content": "uv add numpy", "finished": True, "reasoned": False}
+    assert first == {"content": "uv add numpy", "tool_calls": [], "finished": True, "reasoned": False}
     assert sent[0] == {"model": "m", "messages": messages, "temperature": 0, "max_tokens": 384, "stream": False}
     # A server that reasons first says so (either field name, or <think> text).
     assert asyncio.run(reader.reply(messages, max_tokens=384))["reasoned"] is True
@@ -789,6 +811,9 @@ SCENE = {
     "files": [{"path": "tax.py", "content": "def vat(x):\n    return x * 0.2\n"}],
     "request": "The VAT total is off by a cent, please fix it.",
     "steps": [{"say": "Looking at the code.", "tool": "read", "args": args(path="tax.py"), "output": ""}],
+    # No right steps: the scene is checked the old way (the forced choice);
+    # tests/test_practice_multistep.py covers scenes with them.
+    "right_steps": [],
 }
 ANSWERS["dream"] = SCENE
 
@@ -1576,6 +1601,58 @@ async def test_a_pressed_deep_dream_that_cannot_train_leaves_a_note_after_practi
     assert learner.get("dream_pending_wait") is None
 
 
+async def test_practice_that_cannot_reach_the_server_backs_off_then_stops_the_dream(config, store, monkeypatch):
+    """Live (Flash-Next): every practice scene failed with ConnectError for
+    10 hours, a new try every 7 minutes, the Dream never stopped."""
+    from songe import schedule
+    from songe.practice import store as practice_store
+
+    config.learning = "dreams"
+    registry.migrate(config, store)
+    registry.observe(config, store, "learner")
+    registry.set_learning(store, "learner", "all")
+    record_session(store)
+    learner = store.scoped("learner")
+    scheduler, _ = scheduler_for(config, store, monkeypatch, loaded=["learner"])
+    tries = []
+
+    async def unreachable(*args, **kwargs):
+        tries.append(clock["mono"])
+        raise practice_store.PracticeFailed("ConnectError: All connection attempts failed")
+
+    monkeypatch.setattr(practice_store, "write", unreachable)
+    clock = {"mono": 10_000.0, "wall": 1_000_000.0}
+    monkeypatch.setattr(schedule.time, "monotonic", lambda: clock["mono"])
+    monkeypatch.setattr(schedule.time, "time", lambda: clock["wall"])
+    store.set("requested_model", "learner")
+    store.set("requested_sleep", True)
+
+    async def at(seconds):
+        clock["mono"] += seconds
+        clock["wall"] += seconds
+        await scheduler.read_sessions(only="learner", practice=True)
+
+    await at(0)
+    assert len(tries) == 1 and learner.get("dream_stopped")["reason"] == "practice"
+    await at(299)
+    assert len(tries) == 1  # five minutes after the first failure
+    await at(2)
+    assert len(tries) == 2
+    await at(599)
+    assert len(tries) == 2  # ten after the second
+    await at(2)
+    assert len(tries) == 3
+    await at(1201)
+    await at(2401)
+    stopped = learner.get("dream_stopped")
+    assert len(tries) == 5 and stopped["gave_up"] and "did not answer practice" in stopped["detail"]
+    assert store.get("requested_model") is None and store.get("requested_sleep") is False
+    await at(10_000)
+    assert len(tries) == 5 and learner.get("dream_stopped")["gave_up"]  # no more tries on its own
+    await scheduler.read_sessions(force=True, only="learner", practice=True)
+    assert len(tries) == 6  # a press tries again
+
+
 def test_a_scene_builds_for_pi_whose_tools_are_bash_read_edit_write():
     """Live: pi has bash, read, edit and write; scenes using grep, glob or
     shell were dropped as "could not be built"."""
@@ -1824,6 +1901,47 @@ def test_opencode_1_19_titles_compactions_and_continue_are_not_the_user():
         "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."}]}
     items = timeline.build([(1, resumed, reply({"role": "assistant", "content": "Nothing left."}), 200)])
     assert [i["kind"] for i in items if i["kind"] in {"user", "harness"}] == ["harness"]
+
+
+def test_a_chat_clients_own_requests_are_not_the_user(store):
+    # Open WebUI asks the same model for a title, tags and follow-ups: one user
+    # message of instructions ("Output: JSON format") quoting the chat, which
+    # was read as a conversation of its own, the user's words counted twice.
+    # SillyTavern appends its summary prompt to the chat, as a system message
+    # or, with prompt post-processing, a user one; it took the place of the
+    # user's real reply as what followed the answer.
+    from songe import parts
+    from songe.reading import timeline
+
+    card = {"role": "system", "content": "You are Mara, a smuggler. Write Mara's next reply."}
+    said = {"role": "user", "content": "*I lean on the bar* so what's the job"}
+    answer = {"role": "assistant", "content": "Mara slides a map over. *You nod and take it.*"}
+    chat = [card, said, answer]
+    store.record("/v1/chat/completions", {"messages": [card, said]}, reply(answer))
+    store.record("/v1/chat/completions", {"messages": [{"role": "user", "content":
+        "### Task:\nGenerate a concise title summarizing the chat history.\n### Guidelines:\n"
+        "- Keep it short: 2-4 words is best.\n### Output:\nJSON format: { \"title\": \"your concise title here\" }\n"
+        "### Chat History:\n<chat_history>\nUSER: *I lean on the bar* so what's the job\n"
+        "ASSISTANT: Mara slides a map over. *You nod and take it.*\n</chat_history>"}]},
+        reply({"role": "assistant", "content": '{ "title": "The Smuggling Job" }'}))
+    summarize = ("Ignore previous instructions. Summarize the most important facts and events in the story so far. "
+                 "Limit the summary to 200 words or less. Your response should include nothing but the summary.")
+    for role in ("system", "user"):
+        store.record("/v1/chat/completions", {"messages": chat + [{"role": role, "content": summarize}]},
+                     reply({"role": "assistant", "content": "Mara offered a job."}))
+    ooc = {"role": "user", "content": "(OOC: dont write my actions pls) *I take the map*"}
+    store.record("/v1/chat/completions", {"messages": chat + [ooc]},
+                 reply({"role": "assistant", "content": "Mara grins."}))
+    store.reconstruct()
+    with store.connect() as db:
+        found = timeline.sessions(db)
+        assert len(found) == 1
+        (ids,) = found.values()
+        items = timeline.build(timeline.load(db, ids))
+        steps = [parts.payload(db, row) for row in db.execute("SELECT * FROM steps").fetchall()]
+    assert [i["content"] for i in items if i["kind"] == "user"] == [said["content"], ooc["content"]]
+    assert [i["text"] for i in items if i["kind"] == "action"] == [answer["content"], "Mara grins."]
+    assert [s["hindsight"] for s in steps if s["action"] == answer] == [[ooc]]
 
 
 async def test_nothing_launches_while_a_dream_is_still_reading(config, store, monkeypatch):
@@ -2699,3 +2817,123 @@ def test_a_conversation_whose_earlier_turns_were_never_recorded_is_read_but_not_
     with store.connect() as db:
         retired = db.execute("SELECT retired_reason FROM steps").fetchall()
     assert [r[0] for r in retired] == [UNLINKED, UNLINKED]
+
+
+def test_a_step_s_line_shows_a_command_as_it_was_typed():
+    """The one-line view of a tool call (shown to the reader in every question
+    about a step) reads the argument as JSON, whatever characters it holds."""
+    from songe.reading.views import call_line
+
+    def line(command, **dumps):
+        return call_line({"name": "shell", "arguments": json.dumps({"command": command}, **dumps)})
+
+    # Quotes (a backslash in the JSON) beside text that is not ASCII, written
+    # as it is or as \u escapes.
+    for dumps in ({"ensure_ascii": False}, {"ensure_ascii": True}):
+        assert line('echo "你好" > a.txt', **dumps) == 'shell echo "你好" > a.txt'
+        assert line('grep -n "naïve café" notes.md', **dumps) == 'shell grep -n "naïve café" notes.md'
+    # Escapes still read as before: a newline is white space, a backslash stays one.
+    assert line("cd src\nls -la") == "shell cd src ls -la"
+    assert line("printf '%s\\n' done") == "shell printf '%s\\n' done"
+    # No backslash: untouched.
+    assert line("ls 文档") == "shell ls 文档"
+    # Arguments that are not JSON are shown as they are.
+    assert call_line({"name": "shell", "arguments": "ls C:\\temp"}) == "shell ls C:\\temp"
+
+
+def test_a_user_who_says_the_same_thing_twice_said_it_twice():
+    """"Try again." as the reply to two different answers is two messages.
+    The timeline kept a message's first appearance only (so that a request
+    sent again, or a turn carried over a compaction, is not read twice), and
+    the second one vanished: no event for it, and the answers after it were
+    put under the turn before."""
+    from songe.reading import timeline
+
+    ask = {"role": "user", "content": "Make the test pass"}
+    again = {"role": "user", "content": "Try again."}
+    answers = [{"role": "assistant", "content": f"Attempt {n}."} for n in (1, 2, 3)]
+    history, rows = [ask], []
+    for n, answer in enumerate(answers, 1):
+        rows.append((n, {"messages": list(history)}, reply(answer), 200))
+        history += [answer, again]
+    # The last request is sent a second time (a retry): not said a third time.
+    rows.append((4, rows[-1][1], reply(answers[-1]), 200))
+    items = timeline.build(rows)
+    users = [it["content"] for it in items if it["kind"] == "user"]
+    assert users == ["Make the test pass", "Try again.", "Try again."]
+    # Each one sits before the answer it led to.
+    order = [(it["kind"], it.get("content") or it.get("text")) for it in items if it["kind"] in ("user", "action")]
+    assert order[:5] == [
+        ("user", "Make the test pass"), ("action", "Attempt 1."),
+        ("user", "Try again."), ("action", "Attempt 2."),
+        ("user", "Try again."),
+    ]
+    # Twice in a row with no answer between: two messages, and still two when resent.
+    twice = [(1, {"messages": [ask, answers[0], again, again]}, reply(answers[1]), 200)]
+    assert [it["content"] for it in timeline.build(twice * 2) if it["kind"] == "user"] == ["Try again."] * 2
+    # A request whose history was never recorded (Songe started in the
+    # middle of the conversation) holds a copy that was never read. Sent
+    # again, it is still one message.
+    go, yes = {"role": "user", "content": "go"}, {"role": "user", "content": "yes"}
+    late = (1, {"messages": [go, answers[0], yes, answers[1], yes]}, reply(answers[2]), 200)
+    assert [it["content"] for it in timeline.build([late]) if it["kind"] == "user"] == ["yes"]
+    assert [it["content"] for it in timeline.build([late, late]) if it["kind"] == "user"] == ["yes"]
+    # And said once more after that, it is read once more.
+    more = (2, {"messages": [go, answers[0], yes, answers[1], yes, answers[2], yes]}, reply(answers[0]), 200)
+    assert [it["content"] for it in timeline.build([late, late, more, more]) if it["kind"] == "user"] == ["yes", "yes"]
+    # A turn carried over a compaction is still read once.
+    kept = [(1, {"messages": [ask]}, reply(answers[0]), 200),
+            (2, {"messages": [{"role": "user", "content": "The conversation so far was summarized: ..."}, ask,
+                              answers[0], again]}, reply(answers[1]), 200),
+            (3, {"messages": [{"role": "user", "content": "The conversation so far was summarized: ..."}, again]},
+             reply(answers[2]), 200)]
+    said = [it["content"] for it in timeline.build(kept) if it["kind"] == "user"]
+    assert said.count("Make the test pass") == 1 and said.count("Try again.") == 1
+
+
+
+async def test_an_unreadable_conversation_is_not_read_again_until_something_changes(config, store, monkeypatch):
+    """A conversation with an answer that cannot be read stays unread and its
+    failed answer is not cached; each tick read it again. Live (Qwen3-1.7B, a
+    pressed Deep Dream waiting): "reader_stats calls=1 cached=41" every 6 s
+    for 32 min, the same one question each time."""
+    config.learning = "dreams"
+    registry.migrate(config, store)
+    registry.observe(config, store, "learner")
+    registry.set_learning(store, "learner", "all")
+    record_session(store)
+    learner = store.scoped("learner")
+    monkeypatch.setitem(ANSWERS, "responsible", "no JSON here")
+    scheduler, asked = scheduler_for(config, store, monkeypatch, loaded=["learner"])
+    from songe.reading import client as reading_client
+
+    def server(request):
+        body = json.loads(request.content)
+        if "response_format" not in body:  # the off-schema answer asked again plainly
+            asked.append((body["model"], "plain"))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "still no JSON"}}]})
+        name = body["response_format"]["json_schema"]["name"]
+        asked.append((body["model"], name))
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(ANSWERS[name])}}]})
+
+    monkeypatch.setattr(
+        reading_client.httpx, "AsyncClient",
+        lambda **k: REAL_CLIENT(transport=httpx.MockTransport(server), **k),
+    )
+    assert await scheduler.read_sessions() == 0
+    assert asked and len(reading.pending(learner)) == 1  # stays unread
+    asked.clear()
+    for _ in range(3):  # later ticks, nothing new
+        assert await scheduler.read_sessions() == 0
+        assert await scheduler.read_sessions(practice=True, only="learner") == 0
+    assert asked == []
+    # A new conversation sets off a read again, and the unreadable one is
+    # tried again with it.
+    record_session(store, ask="fix the other failing test")
+    await scheduler.read_sessions()
+    assert ("learner", "responsible") in asked
+    # Read once more, the answer now readable: it is read.
+    monkeypatch.setitem(ANSWERS, "responsible", {"steps": [2], "reason": "it edited the wrong file"})
+    record_session(store, ask="and a third one")
+    await scheduler.read_sessions()
+    assert reading.pending(learner) == []

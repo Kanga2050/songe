@@ -248,6 +248,54 @@ async def test_dream_says_what_is_missing_and_the_asked_model_goes_first(
     assert store.scoped("second").get("requested_model") == "second"  # shared
 
 
+async def test_sleep_says_why_nothing_can_train(learners, monkeypatch):
+    """Outside review: `songe sleep` answered "Learning requested" where
+    nothing could train, and nothing happened."""
+    import songe.schedule as schedule
+    from songe.platform import Accel, Memory
+
+    config, store = learners
+    accelerators = [Accel("cuda", "fixture", 8 * 10**9, 8 * 10**9)]
+    platform = SimpleNamespace(
+        name="linux",
+        memory=lambda: Memory(24 * 10**9, 11 * 10**9),
+        accelerators=lambda: accelerators,
+    )
+    scheduler = ModelScheduler(config, store, SimpleNamespace(), platform)
+    probes = schedule.Probes(available=True, thermal=0, power=schedule.Power(ac=True))
+    monkeypatch.setattr(schedule, "probe", lambda platform=None: probes)
+    for model in ("first", "second"):
+        registry.support(store, model, "trainable")
+    # Nothing recorded yet: what it needs, as a pressed Dream says.
+    wait = await scheduler.sleep_wait()
+    assert wait.startswith("needs ") and wait.endswith(" more examples")
+    # Quantized weights whose packages are missing.
+    missing = "this model's quantized weights need 1 package to learn"
+    monkeypatch.setattr(scheduler, "missing_packages", lambda model: missing)
+    assert await scheduler.sleep_wait() == missing
+    monkeypatch.setattr(scheduler, "missing_packages", lambda model: None)
+    # No GPU: the machine serves and records only.
+    accelerators[:] = [Accel("cpu", "fixture")]
+    assert await scheduler.sleep_wait() == "no GPU for training · Songe serves and records only"
+    accelerators[:] = [Accel("cuda", "fixture", 8 * 10**9, 8 * 10**9)]
+    # Every model with learning on cannot learn: the reason, not "no model is learning".
+    # The words models.library writes (they say "weights", which must not read
+    # as missing model files).
+    too_large = (
+        "Too large to train on this machine — estimate: weights alone need at"
+        " least 90.0 GB; 24.0 GB total"
+    )
+    for model in ("first", "second"):
+        registry.support(store, model, "unsupported", too_large)
+    wait = await scheduler.sleep_wait()
+    assert wait.split(" · ", 1)[0] in {"first can't learn", "second can't learn"}
+    assert wait.endswith(" can't learn · this model is too large to train here · choose a smaller model")
+    # It can start (measuring is the first step): no wait, the usual words.
+    for model in ("first", "second"):
+        registry.support(store, model, "pending", "calibration required")
+    assert await scheduler.sleep_wait() is None
+
+
 async def test_dream_reads_replies_now_however_few(learners, monkeypatch):
     import songe.review
     import songe.schedule as schedule
@@ -280,6 +328,37 @@ async def test_dream_reads_replies_now_however_few(learners, monkeypatch):
     assert len(batches) == 2  # batch after batch until none is left
     assert store.get("requested_sleep") is not True
     assert ("review", "1 replies") in [(e["stage"], e["text"]) for e in store.events()]
+
+
+async def test_a_dream_warns_about_missing_linear_attention_kernels(learners, monkeypatch, tmp_path):
+    from songe.backends import quantized
+
+    config, store = learners
+    scheduler = ModelScheduler(config, store, SimpleNamespace(), platform=SimpleNamespace())
+    registry.support(store, "first", "trainable")
+    (tmp_path / "config.json").write_text(
+        json.dumps({"text_config": {"layer_types": ["linear_attention", "full_attention"]}}),
+        encoding="utf-8",
+    )
+    policy = scheduler.config_for("first")
+    policy.model = str(tmp_path)
+    scheduler.config_for = lambda model: policy
+    monkeypatch.setattr(quantized.sys, "platform", "linux")
+    monkeypatch.setattr(quantized.importlib.util, "find_spec", lambda name: None)
+
+    async def ready(model):
+        return None
+
+    async def no_unread(model):
+        return 0, 0
+
+    scheduler.training_wait = ready
+    scheduler.read_now = no_unread
+    reply = await scheduler.dream("first")
+    assert reply["started"] is True
+    assert "flash-linear-attention" in reply["message"]
+    assert "causal-conv1d" in reply["message"]
+    assert store.get("requested_sleep") is True
 
 
 async def test_a_model_the_server_refuses_is_not_reloaded_on_every_retry(
@@ -1114,6 +1193,40 @@ def test_dream_calls_go_where_the_proxy_sends_the_version(config, store):
     )
 
 
+async def test_reader_reads_the_base_from_songes_copy_when_the_users_server_is_down(learners, monkeypatch):
+    """Live (Flash-Next, 117 GB): the user stopped their llama-server to make
+    room for training; Songe ran its own copy of it, yet every practice scene
+    went to the stopped server (722 ConnectErrors in 10 hours)."""
+    from songe import schedule
+
+    config, store = learners
+    config.upstream, config.server_owned = "llamacpp", True
+    config.upstream_url = "http://127.0.0.1:41001/v1"  # Songe's copy
+    config.server_source_url = "http://127.0.0.1:8080/v1"  # the user's
+    up = {"http://127.0.0.1:8080/v1": False}
+    monkeypatch.setattr(schedule, "answers", lambda url, timeout=3.0: up[url])
+    started = []
+
+    async def restart(version):
+        started.append(version["id"])
+
+    upstream = SimpleNamespace(owns_server=lambda: bool(started), restart=restart)
+    scheduler = ModelScheduler(config, store, upstream)
+    base = {"id": "base", "identifier": "/models/x.gguf"}
+    assert await scheduler.own_calls_endpoint(base, "/models/x.gguf") == (
+        "http://127.0.0.1:41001/v1", "/models/x.gguf")
+    assert started == ["base"]  # parked copy started once
+    assert (await scheduler.own_calls_endpoint(base, "/models/x.gguf"))[0] == "http://127.0.0.1:41001/v1"
+    assert started == ["base"]
+    reader = await scheduler.reader_for("first")
+    try:
+        assert reader.url == "http://127.0.0.1:41001/v1"
+    finally:
+        await reader.close()
+    up["http://127.0.0.1:8080/v1"] = True  # the user's server is back
+    assert (await scheduler.own_calls_endpoint(base, "/models/x.gguf"))[0] == "http://127.0.0.1:8080/v1"
+
+
 async def test_reader_reads_the_base_from_the_users_server(learners):
     config, store = learners
     config.upstream = "llamacpp"
@@ -1770,3 +1883,137 @@ async def test_a_deep_dream_on_a_quantized_model_says_what_to_install_before_pra
         "Not yet · this model's quantized weights need 1 package to learn"
         ' · install where Songe runs: pip install "kernels>=0.18.2,<0.19" · then press Dream')}
     assert store.get("requested_sleep") is not True
+
+
+def edited_to_another_model(config, store, *, weights=True):
+    """Live: songe init on Qwen3-4B, then config.toml edited by hand to name
+    Qwen3-1.7B (model, public_model, base_identifier, model_ref)."""
+    path = store.root / "smaller"
+    if weights:
+        path.mkdir()
+    edited = Config.load(store.root)
+    edited.model = str(path)
+    edited.public_model = "songe/smaller"
+    edited.base_identifier = "smaller"
+    edited.model_ref = edited.model_ref | {"serving_id": "smaller", "path": str(path)}
+    edited.exposed_models = [config.public_model, "songe/smaller"]
+    edited.save(store.root)
+    return Config.load(store.root), path
+
+
+def test_an_edited_config_model_becomes_a_learner_and_keeps_the_old(learners):
+    from songe import agents
+    from songe.models.names import catalog
+
+    config, store = learners
+    edited, path = edited_to_another_model(config, store)
+    agents.migrate(edited, store.root)  # What songe serve does first.
+    row = registry.find(store, "smaller")
+    assert row["config"]["model_ref"]["path"] == str(path)
+    assert row["config"]["model"] == str(path)
+    assert row["config"]["public_model"] == "songe/smaller"
+    assert row["enabled"] and row["support"] == "pending"
+    assert store.scoped("smaller").version()["artifact"] == str(path)
+    # The earlier model keeps its name, versions and its place as primary.
+    assert store.get("primary_model") == "first"
+    assert store.scoped("first").get("current") == "base"
+    assert registry.find(store, "first")["config"]["public_model"] == "songe/test"
+    assert set(catalog(edited, store).values()) >= {"songe/test", "songe/smaller"}
+    assert registry.configured(edited, store) == "smaller"
+    assert registry.configured(config, store) == "first"
+    registry.migrate(edited, store)  # Idempotent.
+    assert len(registry.entries(store)) == 3
+
+
+def test_an_edit_heals_a_model_registered_without_weights(learners):
+    """The live store: an earlier serve had already registered the edited
+    name without weights (unsupported, forwarding only)."""
+    config, store = learners
+    edited, path = edited_to_another_model(config, store)
+    registry.register(config, store, "smaller")
+    registry.support(store, "smaller", "unsupported", "Local weights are not discoverable")
+    registry.mark_chosen(store, "smaller")
+    registry.migrate(edited, store)
+    row = registry.find(store, "smaller")
+    assert row["config"]["model_ref"]["path"] == str(path)
+    assert row["support"] == "pending" and row["enabled"]
+    assert row["config"]["public_model"] == "songe/smaller"
+    assert store.scoped("smaller").version()["artifact"] == str(path)
+
+
+def test_an_edit_that_keeps_the_name_moves_it_to_the_new_model(learners):
+    config, store = learners
+    edited, path = edited_to_another_model(config, store)
+    edited.public_model = config.public_model
+    registry.migrate(edited, store)
+    assert registry.find(store, "smaller")["config"]["public_model"] == "songe/test"
+    first = registry.find(store, "first")["config"]["public_model"]
+    assert first != "songe/test" and first.startswith("songe/")
+
+
+def test_an_edit_naming_missing_weights_changes_nothing(learners, caplog):
+    config, store = learners
+    edited, _ = edited_to_another_model(config, store, weights=False)
+    registry.migrate(edited, store)
+    assert registry.find(store, "smaller") is None
+    assert "configured_model_missing" in caplog.text
+
+
+async def test_the_owned_server_starts_with_the_model_config_names(learners):
+    config, store = learners
+    edited, path = edited_to_another_model(config, store)
+    edited.upstream = "mlx"
+    loaded = []
+
+    async def ensure(version):
+        loaded.append(version["artifact"])
+
+    scheduler = ModelScheduler(edited, store, SimpleNamespace(ensure=ensure))
+    await scheduler.restore()
+    assert loaded == [str(path)]
+
+
+async def test_requests_for_the_edited_model_reach_its_weights(learners):
+    """Not the unused server_source_url (live: 502, nothing at :1235)."""
+    config, store = learners
+    edited, path = edited_to_another_model(config, store)
+    edited.upstream = "mlx"
+    edited.server_owned = True
+    edited.server_source_url = "http://127.0.0.1:1235/v1"
+    edited.upstream_url = "http://127.0.0.1:53937/v1"
+    seen, ensured = [], []
+
+    async def handle(request):
+        seen.append((request.url.port, json.loads(request.content)["model"]))
+        return httpx.Response(200, stream=Chunks([b'{"choices": []}']))
+
+    async def ensure_model(model, version):
+        ensured.append((model, version["artifact"]))
+
+    async def wake():
+        pass
+
+    scheduler = SimpleNamespace(
+        ensure_model=ensure_model,
+        wake=wake,
+        traffic=lambda: None,
+        acquire=lambda binding: None,
+        release=lambda binding: None,
+        upstream=SimpleNamespace(
+            request_model=lambda v: v["artifact"],
+            request_url=lambda v: edited.upstream_url,
+        ),
+    )
+    wire = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    app = create_app(edited, store, client=wire, scheduler=scheduler)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://localhost"
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            json={"model": "songe/smaller", "messages": [], "stream": False},
+        )
+    await wire.aclose()
+    assert response.status_code == 200
+    assert ensured == [("smaller", str(path))]
+    assert seen == [(53937, str(path))]

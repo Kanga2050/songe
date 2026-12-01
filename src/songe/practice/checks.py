@@ -9,8 +9,8 @@ parsed.
 - parses: made-up Python and JSON files parse
 - not_copy: no function names or request wording shared with the real
   session it came from (a shared file name alone is not a copy)
-- matters: shown the scene, its own lesson and a distinct lesson from
-  another session, the model picks its own. Asked about a single lesson,
+- matters (a scene without right steps): shown the scene, its own lesson
+  and a distinct lesson from another session, the model picks its own. Asked about a single lesson,
   the model said yes to every scene. With no other session's lesson to
   compare with (a first session), a stock lesson stands in, so the check
   always runs. Not asked of a plain chat's scenes: they never state the
@@ -21,6 +21,16 @@ parsed.
   answer with the note in at least one order and the other answer in
   none: the scene is one where the lesson changes what the model does.
   That answer is stored with the scene.
+- reached (an agent's scene, practice/walk): the teacher walked the scene
+  to the step its lesson is about (its own steps on the way done in the
+  scene, nothing run).
+- changes (an agent's scene): the same question at its last right step,
+  the step the lesson is about, with the agent's tools: the model acting
+  alone and acting with the note, judged both ways. "matters" only asked
+  whether a scene is about its lesson; scenes that stopped a step before
+  the lesson applied (a git diff before the commit message) passed it and
+  trained the step before (frontier-arms, 2026-11-27: commit scenes, the
+  teacher's next action was the commit 0 times in 9).
 
 Drop codes are the first failed check, in this order (docs/CONTRACTS.md).
 """
@@ -55,11 +65,13 @@ B: {b}
 Which lesson is about the agent's next action in this situation? Answer "neither" if neither applies.
 Answer with JSON: why (one sentence), then answer (A, B or neither)."""
 
-ORDER = ("built", "decision", "parses", "not_copy", "matters", "changes")
+ORDER = ("built", "decision", "parses", "not_copy", "reached", "matters", "changes")
 
 # Each of the two answers of the changes check, in tokens at most: the same
 # room the gate gives an answer it judges (sleep/judged.py).
 ANSWER_TOKENS = 384
+AGENT_TOKENS = 2048  # an agent's step can be a whole file written
+AGENT_SHOWN = 6000  # characters of each answer the judge reads
 # A server that reasons first can spend all of that reasoning and return no
 # reply. The two answers are then asked again with the reader's reasoning
 # switches off, and, where the server ignores those, the way its users ask
@@ -187,22 +199,22 @@ def placebo_for(practice_id, signal, lessons):
     return others[h % len(others)], h % 2 == 0
 
 
-async def teacher_reply(reader, row, draft=None, **how):
-    """The served model's answer to the scene with its note shown; with
-    draft (its reply without the note), that reply changed only where the
-    note asks (prompts.edit_aside)."""
+async def teacher_reply(reader, row, context=None, *, draft=None, **how):
+    """Ask for an agent's next action, or edit the base's plain-chat answer."""
     import httpx
 
     from ..sleep.prompts import practice_messages
 
+    context = row["messages"] if context is None else context
+    agent = bool(how.get("tools"))
     how = {"max_tokens": ANSWER_TOKENS} | how
     try:
-        return await reader.reply(practice_messages(row["messages"], row["teacher_note"], draft=draft), **how)
+        return await reader.reply(practice_messages(context, row["teacher_note"], tools=agent, draft=draft), **how)
     except httpx.HTTPStatusError as exc:
         if not 400 <= exc.response.status_code < 500:
             raise
         # A chat template that takes no second user message in a row.
-        return await reader.reply(practice_messages(row["messages"], row["teacher_note"], merged=True, draft=draft), **how)
+        return await reader.reply(practice_messages(context, row["teacher_note"], merged=True, tools=agent, draft=draft), **how)
 
 
 def lost_in_reasoning(answer):
@@ -212,7 +224,7 @@ def lost_in_reasoning(answer):
     return answer["reasoned"] and not answer["finished"] and not visible(answer["content"])
 
 
-async def two_answers(row, reader):
+async def two_answers(row, reader, context=None, tools=None):
     """(the served model's answer to the scene, its answer with the note
     shown), asked the way its users ask.
 
@@ -225,11 +237,11 @@ async def two_answers(row, reader):
     from ..quick import visible
 
     first = getattr(reader, "reply_how", 0)
+    context = row["messages"] if context is None else context
+    extra = {"tools": tools, "max_tokens": AGENT_TOKENS} if tools else {}
     for how in range(first, len(HOW_ASKED)):
-        plain = await reader.reply(row["messages"], **({"max_tokens": ANSWER_TOKENS} | HOW_ASKED[how]))
-        # The answer with the note is the plain one changed only where the
-        # note asks: a format correction must not shorten the content.
-        taught = await teacher_reply(reader, row, draft=visible(plain["content"]) or None, **HOW_ASKED[how])
+        plain = await reader.reply(context, **({"max_tokens": ANSWER_TOKENS} | HOW_ASKED[how] | extra))
+        taught = await teacher_reply(reader, row, context, draft=None if tools else visible(plain["content"]) or None, **(HOW_ASKED[how] | extra))
         if not (lost_in_reasoning(plain) or lost_in_reasoning(taught)):
             break
     reader.reply_how = how
@@ -251,28 +263,74 @@ async def plain_answer(reader, messages):
     return {"content": text, "finished": answer["finished"]} if text and text.strip() else None
 
 
-async def changes(row, signal, reader):
+def acted(answer):
+    """An answer as the judge sees it: its text and its tool calls."""
+    return {"text": answer["content"], "tool_calls": answer.get("tool_calls") or []}
+
+
+def whole(answer):
+    """All of what an answer shows, to tell two apart: shown() cuts long
+    ones, and two writes of one file differed only past the cut (frontier v4:
+    29 scenes "same"). Reasoning is not compared: two answers that say and do
+    the same are the same."""
+    from ..sleep.judged import visible
+
+    calls = [((c.get("function") or c).get("name"), (c.get("function") or c).get("arguments"))
+             for c in answer["tool_calls"]]
+    return json.dumps([visible(answer["text"] or "").strip(), calls], sort_keys=True)
+
+
+async def changes(row, signal, reader, *, agent=False):
     """(kept, why, the answer with the note): does the scene's note change
-    what the served model answers, towards the lesson?"""
-    from ..quick import verdict_of, visible
+    what the served model answers, towards the lesson? agent: asked at the
+    scene's last right step, with its tools."""
+    from ..quick import verdict_of
     from ..sleep.judged import shown
+    from .frame import at_step
     from .prompts import CHANGES
 
-    plain, taught = await two_answers(row, reader)
-    before, after = ({"text": a["content"], "tool_calls": []} for a in (plain, taught))
+    walked = (row.get("walk") or {}).get("actions") if agent else None
+    if walked:
+        # The teacher's answer at the step is the walk's last action, and the
+        # student is asked the same way at the same point (asked again
+        # another way, the teacher went back to looking around: frontier v5,
+        # 58 scenes "not both at the step").
+        from .walk import WALK_TOKENS
+
+        context = at_step(row)
+        plain = await reader.reply(context, max_tokens=WALK_TOKENS, think=False, tools=row.get("tools"))
+        taught = {"content": walked[-1]["content"], "tool_calls": walked[-1]["tool_calls"],
+                  "finished": True, "reasoned": False}
+    else:
+        context = at_step(row) if agent else None
+        plain, taught = await two_answers(row, reader, context, row.get("tools") if agent else None)
+    before, after = acted(plain), acted(taught)
     why = {"plain": shown(before, 300), "taught": shown(after, 300)}
-    if not visible(after["text"]) or visible(before["text"]) == visible(after["text"]):
+    if shown(after) == "(nothing)" or whole(before) == whole(after):
         return False, why | {"changes": "same"}, taught
+    if agent:
+        from .walk import is_the_step
+
+        # Only what each does at the step the lesson is about is compared: an
+        # answer that is still looking around says nothing about how it does
+        # that step (live: kept because the teacher committed and the student
+        # had not yet, dropped because the teacher looked at the log first).
+        intended = (row["scene"].get("right_steps") or [{}])[-1]
+        if not (is_the_step(plain, intended) and is_the_step(taught, intended)):
+            return False, why | {"changes": "not both at the step"}, taught
     # The user's own words when there are any: the lesson is a model's
     # reading of them, and a 4B reader's can miss the point ("Just the code."
     # became "ensure all explanatory text is complete").
     guide = clip(signal.get("text") or "", 400).strip() or signal["lesson"]
-    request = clip(str(row["messages"][-1].get("content") or ""), 600)
+    limit = AGENT_SHOWN if agent else 1500  # a whole file written, not its first lines
+    # An agent's scene ends on a tool result: the user's request opens it.
+    first = next((m for m in row["messages"] if m.get("role") == "user"), row["messages"][-1])
+    request = clip(str((first if agent else row["messages"][-1]).get("content") or ""), 600)
     picks = []
     for swap in (False, True):
         a, b = (after, before) if swap else (before, after)
         answer = await reader.ask(
-            CHANGES.format(request=request, guide=guide, a=shown(a), b=shown(b)),
+            CHANGES.format(request=request, guide=guide, a=shown(a, limit), b=shown(b, limit)),
             FOLLOWS_SCHEMA,
             "changes",
             max_tokens=200,
@@ -301,19 +359,24 @@ async def check(row, signal, items, reader, lessons, *, plain=False):
     c["not_copy"] = not evidence
     c["matters"] = c["changes"] = None
     why = {"parse_errors": errors, "copy_evidence": evidence}
-    if plain and all(c[k] for k in ORDER[:4]):
-        c["changes"], found, taught = await changes(row, signal, reader)
+    agent = not plain and bool(scene.get("right_steps"))
+    # practice/walk: the teacher walked the scene to the step its lesson is about.
+    c["reached"] = (row.get("walk") or {}).get("end") == "reached" if agent and row.get("walk") else None
+    if agent and row.get("walk"):
+        why["walk"] = row["walk"]["end"]
+    if (plain or agent) and all(c[k] for k in ORDER[:4]) and c["reached"] is not False:
+        c["changes"], found, taught = await changes(row, signal, reader, agent=agent)
         why.update(found)
         # What a Deep Dream can train this scene along: the answer with the
-        # note. A server that reasons first gets the part its user sees,
-        # without the reasoning: reasoning was all it trained on otherwise.
-        if c["changes"]:
+        # note. Keep the visible plain-chat answer; agent walks retain their
+        # own last-action target and are not treated as chat completions.
+        if plain and c["changes"]:
             from ..quick import visible
 
             text = visible(taught["content"]) if taught["reasoned"] else taught["content"]
             if text:
                 row["teacher_answer"] = {"content": text, "finished": taught["finished"]}
-    elif all(c[k] for k in ORDER[:4]):
+    elif all(c[k] for k in ORDER[:4]) and c["reached"] is not False:
         placebo, real_first = placebo_for(row["id"], signal, lessons)
         real = signal["lesson"]
         a, b = (real, placebo) if real_first else (placebo, real)

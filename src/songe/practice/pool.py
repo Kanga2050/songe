@@ -12,6 +12,7 @@
 import json
 
 from ..steps import digest
+from .frame import at_step, later_steps
 
 # One signal in this many keeps its scenes out of training, so the check
 # stage has practice the candidate never saw ("new practice"). Split by
@@ -46,8 +47,23 @@ def tools_digest(raw, tools):
     return _TOOLS_DIGESTS[key]
 
 
+def final_id(scene_id, later):
+    """A scene's sample id: its step the lesson is about. A walked scene's is
+    the step after its `later` earlier ones ("<scene>#s3"), so a sample written
+    before the walk (the first step) is never taken for it."""
+    return "practice:" + scene_id + (f"#s{later + 1}" if later else "")
+
+
 def practice_steps(store, split="train"):
-    """Kept scenes as steps: the training ones, or the held-out ones."""
+    """Kept scenes as steps: the training ones, or the held-out ones. One
+    sample per scene, at the step its lesson is about: the end of the
+    teacher's walk (practice/walk; frame.at_step), or the scene's moment when
+    it took no step on the way. The steps before it are context, never
+    trained: trained on every step of the walk, the student learned the
+    teacher's looking around (frontier-arms, Qwen3.8-27B: loops 1 -> 8 and
+    tool calls per task 20 -> 29 on the eval, the rule not learned); trained
+    on the last step only, the rule transferred (commit 0 -> 9 of 12, no
+    loops)."""
     with store.connect() as db:
         rows = db.execute(
             "SELECT rowid, payload, json_extract(payload,'$.tools') FROM practice"
@@ -72,7 +88,7 @@ def practice_steps(store, split="train"):
             continue
         steps.append(
             {
-                "id": "practice:" + row["id"],
+                "id": final_id(row["id"], later_steps(row)),
                 # Replay and clustering group a lesson's scenes together.
                 "conversation": "signal:" + row["signal_id"],
                 "split": split,
@@ -83,7 +99,7 @@ def practice_steps(store, split="train"):
                 # was kept by it (a plain chat's scene): what a note's test
                 # compares the new version's answer with (sleep.judged.learned).
                 "teacher_answer": row.get("teacher_answer"),
-                "context": row["messages"],
+                "context": at_step(row),
                 "tools": row.get("tools") or [],
                 "hindsight": [{"role": "user", "content": row["teacher_note"]}],
                 "action": {},
@@ -123,7 +139,7 @@ def practice_steps(store, split="train"):
 def not_admitted(store):
     """Ids of the lesson signals that may not be learned now (quick.admitted
     is the rule): a one-off correction that has not come up again, a lesson
-    the user took out of the prompt. Their scenes, written by an earlier
+    the user took out of the prompt or turned off (lessons.set_off). Their scenes, written by an earlier
     version or before the note was removed, are kept and not trained."""
     from ..reading.store import signals
     from .store import LESSON_TYPES, lesson_signals
@@ -188,7 +204,8 @@ def practice_revisions(store):
     with store.connect() as db:
         rows = db.execute(
             "SELECT id, rowid, json_extract(payload,'$.signal_id'),"
-            " json_extract(payload,'$.contrast') FROM practice"
+            " json_extract(payload,'$.contrast'),"
+            " COALESCE(json_extract(payload,'$.later'), json_array_length(payload,'$.path'), 0) FROM practice"
             " WHERE model_id=? AND kept=1"
             " AND COALESCE(json_array_length(payload,'$.messages'), 0) > 0",
             (store.model_id,),
@@ -196,9 +213,9 @@ def practice_revisions(store):
     waiting = not_admitted(store) if rows else set()
     extra = set(store.get(EXTRA_HELD_OUT) or [])
     scenes = set(store.get(EXTRA_HELD_OUT_SCENES) or [])
-    training = {signal for scene, _, signal, contrast in rows
+    training = {signal for scene, _, signal, contrast, later in rows
                 if not contrast and signal not in waiting and not held_out(signal, extra) and scene not in scenes}
-    return {"practice:" + scene: rowid for scene, rowid, signal, contrast in rows
+    return {final_id(scene, 0 if contrast else later): rowid for scene, rowid, signal, contrast, later in rows
             if signal not in waiting and (not contrast or signal in training)}
 
 

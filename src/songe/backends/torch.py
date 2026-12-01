@@ -34,6 +34,12 @@ UPDATES = ("update", "update_conv_state", "update_recurrent_state")
 class TorchOptions:
     # Options may be overridden with config.torch_options (dict or this class).
     device: str = "auto"
+    # With device "auto" on CUDA: the GPUs training may use, "all" (default),
+    # "first", or a list of positions (torch's numbering, PCI order) and
+    # UUIDs. It uses as few as hold the model ("auto"; memory.gpus_needed),
+    # splitting the layers between them, or every one ("always").
+    gpus: object = "all"
+    split: str = "auto"
     force_cpu: bool = False  # CPU training is an explicit choice, serving is fine.
     temperature: float = 0.8  # Match the MLX rollout sampler.
     top_p: float = 0.95
@@ -51,9 +57,10 @@ class TorchOptions:
     embedding_on_host: str = "auto"
     # Activations saved for backward go to host RAM (pinned) during training.
     offload_activations: str = "auto"
-    # Packed experts (Inkling-2) in pinned host RAM, copied in per use:
-    # ~16 GB more GPU memory for longer windows, at the cost of PCIe traffic.
-    experts_on_host: str = "off"
+    # Packed experts in pinned host RAM, copied in per use: GPU memory for
+    # longer windows at the cost of PCIe traffic. "auto": Flash-Next's 68 GB
+    # go to host RAM, Inkling-2-Mini's 16 GB stay on the card.
+    experts_on_host: str = "auto"
 
 
 @dataclass(frozen=True)
@@ -134,6 +141,22 @@ def select_device(torch, requested="auto"):
     return torch.device("cpu")
 
 
+def select_devices(torch, options):
+    """The devices training runs on, the first one taking the input: one,
+    or on CUDA with device "auto" the GPUs options.gpus names. Resolved by
+    the same function as the memory guard's (memory.chosen_gpus)."""
+    device = select_device(torch, options.device)
+    if options.device != "auto" or device.type != "cuda":
+        return [device]
+    from ..memory import chosen_gpus
+
+    def uuid_of(i):
+        return str(getattr(torch.cuda.get_device_properties(i), "uuid", "") or "")
+
+    positions = chosen_gpus(options.gpus, torch.cuda.device_count(), uuid_of)
+    return [torch.device("cuda", i) for i in positions]
+
+
 def free_memory(torch, device):
     """Live free bytes; no GPU-name or model-name capacity tables."""
     if device.type in {"cuda", "xpu"}:
@@ -192,6 +215,10 @@ class TorchBackend:
         # varying sequence lengths fragment (5.9 GB on a 4k-window Inkling-2
         # step, the difference between running out of memory and training).
         os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+        # Number GPUs as nvidia-smi and NVML do (PCI bus order), so the GPU
+        # the memory guard watches is the GPU torch trains on. CUDA's default
+        # puts the fastest card first.
+        os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
         import torch
         from peft import LoraConfig, get_peft_model
         from transformers import (
@@ -209,7 +236,8 @@ class TorchBackend:
                 "temperature must be nonnegative and top_p must be in [0, 1]"
             )
         torch.manual_seed(self.options.seed)
-        self.device = select_device(torch, self.options.device)
+        self.devices = select_devices(torch, self.options)
+        self.device = self.devices[0]
         self._process, self._peak_rss = None, 0
         if self.device.type == "cpu":
             import psutil
@@ -238,7 +266,21 @@ class TorchBackend:
         self.packed_experts = packed_experts.supports(model_config) and (
             self.device.type == "cuda"
         )
-        self.available_bytes = free_memory(torch, self.device)
+        if len(self.devices) > 1:
+            # As few GPUs as hold the model, decided as the memory guard
+            # decides (total memory, file headers): one when it fits there.
+            # Packed experts always stay on one (not spread yet).
+            from ..memory import gpus_needed
+
+            needed = 1 if self.packed_experts else gpus_needed(
+                config.model,
+                [torch.cuda.mem_get_info(d)[1] for d in self.devices],
+                config.memory_fraction,
+                self.options.split,
+            )
+            self.devices = self.devices[:needed]
+        self.split = len(self.devices) > 1
+        self.available_bytes = sum(free_memory(torch, d) for d in self.devices)
         if self.packed_experts:
             self.quantized = True  # the base is compact; the memory savers apply
         else:
@@ -279,6 +321,15 @@ class TorchBackend:
                 bnb_4bit_use_double_quant=True,
             )
             kwargs["device_map"] = {"": self.device}
+        if self.split:
+            # Each GPU holds a share of the layers ("auto" balances them by
+            # size within what each has free); the input goes to the first,
+            # the output head sits on the last.
+            kwargs["device_map"] = "auto"
+            kwargs["max_memory"] = {
+                d.index: int(free_memory(torch, d) * config.memory_fraction)
+                for d in self.devices
+            }
         self.tokenizer = AutoTokenizer.from_pretrained(
             config.model, local_files_only=True, trust_remote_code=False
         )
@@ -287,11 +338,19 @@ class TorchBackend:
                 config.model,
                 self.device,
                 dtype,
-                experts_on_host=self._auto(self._option("experts_on_host")),
+                experts_on_host=packed_experts.experts_on_host(model_config)
+                if self._option("experts_on_host") == "auto"
+                else self._auto(self._option("experts_on_host")),
             )
         else:
             self.model = AutoModelForCausalLM.from_pretrained(config.model, **kwargs)
-        if not self.quantized:
+        if self.split:
+            placed = set(getattr(self.model, "hf_device_map", {}).values())
+            if placed & {"cpu", "disk"}:
+                raise MemoryError(
+                    f"The model does not fit on the {len(self.devices)} chosen GPUs"
+                )
+        elif not self.quantized:
             self.model.to(self.device)
         self.model.requires_grad_(False)
         self.model.config.use_cache = False
@@ -314,7 +373,7 @@ class TorchBackend:
                     lora_alpha=config.rank * config.lora_scale,
                     lora_dropout=0.0,
                     target_modules=(
-                        packed_experts.LORA_TARGETS
+                        packed_experts.lora_targets(model_config)
                         if self.packed_experts
                         else "all-linear"
                     ),
@@ -345,10 +404,12 @@ class TorchBackend:
         if value not in {"auto", "on", "off"}:
             raise ValueError(f"Expected auto, on or off, not {value!r}")
         if value == "auto":
+            # On when the base barely fits: loaded in 4-bit, or split over
+            # GPUs (a 27B in bf16 leaves ~4 GB a card on 2x32 GB, where fp32
+            # AdamW states alone would take ~7 GB).
             device = getattr(self, "device", None)
-            return bool(getattr(self, "quantized", False)) and (
-                device is not None and device.type == "cuda"
-            )
+            tight = bool(getattr(self, "quantized", False)) or bool(getattr(self, "split", False))
+            return tight and (device is not None and device.type == "cuda")
         return value == "on"
 
     def _option(self, name):
@@ -361,7 +422,7 @@ class TorchBackend:
         torch = self.torch
         embedding = self.model.get_input_embeddings()
         head = self.model.get_output_embeddings()
-        if embedding is None or self.device.type == "cpu" or (
+        if embedding is None or self.device.type == "cpu" or self.split or (
             head is not None and head.weight.data_ptr() == embedding.weight.data_ptr()
         ):
             return False
@@ -386,6 +447,20 @@ class TorchBackend:
 
     def _causal(self):
         return self.model.get_base_model() if self.trainable else self.model
+
+    @property
+    def head_device(self):
+        """Where the output head runs, and so where logits are: the last GPU
+        when the layers are split, else the device."""
+        if not getattr(self, "split", False):
+            return self.device
+        head = self._causal().get_output_embeddings()
+        return head.weight.device if head is not None else self.device
+
+    def _synchronize(self):
+        if self.device.type == "cuda":
+            for device in getattr(self, "devices", [self.device]):
+                self.torch.cuda.synchronize(device)
 
     def boundary(self):
         """A unit boundary (a training step, a gate row). The worker gives
@@ -445,9 +520,8 @@ class TorchBackend:
             with self.torch.no_grad():
                 for n, w in current.items():
                     params[n].copy_(w, non_blocking=True)
-            device = getattr(self, "device", None)
-            if device is not None and device.type == "cuda":
-                self.torch.cuda.synchronize(device)
+            if getattr(self, "device", None) is not None:
+                self._synchronize()
             self.model.train(was_training)
 
     @staticmethod
@@ -614,7 +688,8 @@ class TorchBackend:
             inputs = self.torch.tensor([ids], device=self.device)
             official = self.model(input_ids=inputs, use_cache=False).logits[:, -1:]
             chunked = self.head(self.hidden(ids)[:, -1:])
-            difference = (official.float() - chunked.float()).abs().max().item()
+            # Split layers: the model's own logits come back on the first GPU.
+            difference = (official.float() - chunked.float().to(official.device)).abs().max().item()
         if not math.isfinite(difference) or difference > self.options.head_tolerance:
             raise ValueError(
                 "Model output head differs from transformers; training refused"
@@ -828,7 +903,7 @@ class TorchBackend:
                     h[:, start : start + self.config.token_chunk]
                 ).float()
                 indices = self.torch.tensor(
-                    tokens[start : start + self.config.token_chunk], device=self.device
+                    tokens[start : start + self.config.token_chunk], device=logits.device
                 )[None, :, None]
                 total += logits.log_softmax(-1).gather(-1, indices).sum().item()
         return total / len(tokens)
@@ -990,23 +1065,30 @@ class TorchBackend:
         )
         with contextlib.ExitStack() as stack:
             stack.callback(self.model.eval)
-            stack.enter_context(saving)
             # Entered for the backward pass too: it runs the layers again.
             if not stack.enter_context(keeping):
                 # Remembered, so later steps do not read a prefix for nothing.
                 self._window_only, past = True, None
             inputs = self.torch.tensor([tail + y[:-1]], device=self.device)
-            hidden = (
-                self._causal()
-                .base_model(
-                    input_ids=inputs,
-                    past_key_values=past,
-                    use_cache=past is not None,
-                    return_dict=True,
+            # Only the layers' activations go to host RAM. The head's chunks
+            # below are checkpointed, and a checkpoint saves its inputs with
+            # the hooks around it: offloaded, a chunk (a slice) came back as a
+            # fresh copy, linear took another kernel when the head ran again
+            # (torch 2.11: mm, not bmm) and every step failed (CheckpointError).
+            with saving:
+                hidden = (
+                    self._causal()
+                    .base_model(
+                        input_ids=inputs,
+                        past_key_values=past,
+                        use_cache=past is not None,
+                        return_dict=True,
+                    )
+                    .last_hidden_state[:, response_positions(tail, y)]
                 )
-                .last_hidden_state[:, response_positions(tail, y)]
-            )
-            total = hidden.new_zeros((), dtype=self.torch.float32)
+            # On the head's device: with the layers split, the hidden states
+            # come back on the first GPU and each chunk's loss on the last.
+            total = hidden.new_zeros((), dtype=self.torch.float32, device=self.head_device)
 
             # On the teacher's own answer the turn's end is left out of the
             # divergence wherever the answer goes on (prompts.answer_goes_on).
@@ -1088,7 +1170,11 @@ class TorchBackend:
         parameters = [p for p in self.model.parameters() if p.requires_grad]
         choice = self._option("optimizer")
         if choice == "auto":
-            choice = "paged_adamw_8bit" if self._auto("auto") else "adamw"
+            choice = (
+                "paged_adamw_8bit"
+                if self._auto("auto") and importlib.util.find_spec("bitsandbytes")
+                else "adamw"
+            )
         if choice == "paged_adamw_8bit":
             # Two 8-bit states per adapter weight instead of two fp32 ones, in
             # paged memory that spills to host RAM under a spike rather than
@@ -1169,9 +1255,12 @@ class TorchBackend:
         self.check()
 
     def peak_memory(self):
+        """The highest of the devices' peaks: sizing then asks every device
+        it watches for that much free (sleep/sizing.py)."""
         if self.device.type in {"cuda", "xpu"}:
-            return int(
-                getattr(self.torch, self.device.type).max_memory_allocated(self.device)
+            api = getattr(self.torch, self.device.type)
+            return max(
+                int(api.max_memory_allocated(d)) for d in getattr(self, "devices", [self.device])
             )
         if self.device.type == "mps":
             return int(self.torch.mps.driver_allocated_memory())
@@ -1180,7 +1269,8 @@ class TorchBackend:
 
     def reset_peak_memory(self):
         if self.device.type in {"cuda", "xpu"}:
-            getattr(self.torch, self.device.type).reset_peak_memory_stats(self.device)
+            for d in getattr(self, "devices", [self.device]):
+                getattr(self.torch, self.device.type).reset_peak_memory_stats(d)
         elif self._process is not None:
             self._peak_rss = self._process.memory_info().rss
 
@@ -1211,8 +1301,8 @@ class TorchBackend:
             teacher_h = base.teacher_hidden(teacher_prompt, y, reference())
             if key is not None:
                 views[key] = teacher_h.to("cpu")
-        elif teacher_h.device != self.device:
-            teacher_h = teacher_h.to(self.device)  # kept in host RAM
+        elif teacher_h.device != base.head_device:
+            teacher_h = teacher_h.to(base.head_device)  # kept in host RAM
         total = {"kl": 0.0, "entropy": 0.0, "reference_entropy": 0.0, "agreement": 0.0}
 
         def entropy(logits):

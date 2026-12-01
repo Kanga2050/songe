@@ -642,8 +642,8 @@ class Store:
         text = str(text)[:300]
         try:
             with self.connect() as db:
-                if stage == "state":
-                    # A state seen again lately is the same line: refresh its
+                if stage in ("state", "download"):
+                    # A state (or download progress) seen again lately is the same line: refresh its
                     # time instead of writing it once more.
                     shape = re.sub(r"[\d.,]+", "#", text)
                     same = next(
@@ -828,7 +828,13 @@ class Store:
             # Read sessions, their signals, the model's answers and practice
             # scenes quote the conversations: the same forget applies.
             db.execute("DELETE FROM read_sessions")
+            # Imported lessons stay, without what quoted a conversation, and
+            # turned off (inherit.py): the user turns one on again.
+            from .inherit import restore_after_forget, through_forget
+
+            imported = through_forget(db)
             db.execute("DELETE FROM signals")
+            restore_after_forget(db, imported)
             db.execute("DELETE FROM reading_cache")
             db.execute("DELETE FROM practice")
             db.execute("DELETE FROM pruned_sessions")
@@ -1118,6 +1124,7 @@ class Store:
         with messages that are not a list of messages; text that cannot be
         encoded) is passed over for good, so the ones after it go on.
         """
+        from .reading.timeline import kind_of
         from .steps import Step, digest, extract, prefix_keys, unsummarised
 
         changed = 0
@@ -1178,7 +1185,7 @@ class Store:
                                     unlinked=waited > UNLINKED_AFTER)
                     resolved = bool(items) or not any(
                         m.get("role") == "assistant" for m in messages
-                    )
+                    ) or kind_of(row["request"]) == "client"  # never a step
                     if resolved:
                         for item in items:
                             self._put_step(db, item.dict())

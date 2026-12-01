@@ -123,7 +123,21 @@ def settings(config, store):
         "replace_loaded_model": config.replace_loaded_model,
         # Learn with a cloud model: what it uses, never the key itself.
         "cloud": cloud_summary(store),
+        # Deep Dream starts with the default lessons after a short look at them
+        # (the Dream panel's countdown) instead of waiting for a click.
+        "deep_auto_start": bool(store.get("deep_auto_start", False)),
     }
+
+
+def original_download_plan(store, model):
+    """What downloading a GGUF model's original weights would fetch, where
+    to, and whether there is room: asked before anything is downloaded."""
+    from .models.convert import download_plan
+    from .models.registry import model_config, resolve
+
+    model = resolve(store, model)
+    config = model_config(Config.load(store.root), store, model)
+    return download_plan((config.model_ref or {}).get("path") or "")
 
 
 def snapshot(config, store, scheduler=None, *, live=False, release=None, lean=False):
@@ -716,7 +730,14 @@ def api_routes(config, store, scheduler=None, *, release=None):
                 "shutdown",
                 "model",
                 "auto_dream",
+                "download_original",
+                "download_plan",
                 "remove_lesson",
+                "lesson_off",
+                "edit_lesson",
+                "import_lessons",
+                "dismiss_import",
+                "read",
                 "undo_quick",
                 "cancel",
                 "seen",
@@ -799,6 +820,64 @@ def api_routes(config, store, scheduler=None, *, release=None):
                         quick.remove, model_scope(store, model), payload.get("id")
                     )
                     return JSONResponse({"ok": True, "message": "Preference removed · new sessions no longer get it"})
+                elif action == "read":
+                    # Read the waiting conversations now, nothing more (the
+                    # Deep Dream panel's "Read them first"): no practice yet,
+                    # so lessons can still be turned off or reworded.
+                    if not hasattr(scheduler, "read_lessons_now"):
+                        return JSONResponse({"error": "Scheduler unavailable"}, 503)
+                    from .models.registry import resolve
+
+                    model = resolve(store, payload.get("model"))
+                    count, why = await scheduler.read_lessons_now(model)
+                    return JSONResponse({"ok": True, "message": f"Can't read now · {why}" if why
+                                         else f"Reading {count} conversation{'s' if count != 1 else ''}"
+                                         if count else "Nothing left to read"})
+                elif action == "lesson_off":
+                    # Off for this Dream and every later one, until on again.
+                    from . import lessons
+                    from .models.registry import resolve
+
+                    off = payload.get("off")
+                    if not isinstance(off, bool) or not isinstance(payload.get("id"), str):
+                        raise ValueError("lesson_off: id and off: true | false")
+                    model = resolve(store, payload.get("model"))
+                    await asyncio.to_thread(lessons.set_off, model_scope(store, model), payload["id"], off)
+                    return JSONResponse({"ok": True, "off": off, "message": "Lesson off · Dreams leave it out until you turn it on"
+                                         if off else "Lesson on · the next Dream includes it"})
+                elif action == "import_lessons":
+                    # Import Previous Lessons (the Deep Dream panel): the
+                    # lessons of the user's other models, copied to this one.
+                    from . import inherit
+                    from .models.registry import resolve
+
+                    model = resolve(store, payload.get("model"))
+                    done = await asyncio.to_thread(inherit.import_lessons, model_scope(store, model))
+                    n = done["lessons"]
+                    return JSONResponse({"ok": True, **done, "message": (
+                        f"Imported {n} lesson{'s' if n != 1 else ''} from {', '.join(done['models'])}"
+                        " · untick any you don't want" if n else "Nothing to import")})
+                elif action == "dismiss_import":
+                    # Not now: the offer stays hidden until another model has a new lesson.
+                    from . import inherit
+                    from .models.registry import resolve
+
+                    model = resolve(store, payload.get("model"))
+                    await asyncio.to_thread(inherit.dismiss, model_scope(store, model))
+                    return JSONResponse({"ok": True, "message": "Hidden until another model learns something new"})
+                elif action == "edit_lesson":
+                    # The user's own words for a lesson, for the prompt and practice.
+                    from . import lessons
+                    from .models.registry import resolve
+
+                    if not isinstance(payload.get("id"), str):
+                        raise ValueError("edit_lesson: id and text")
+                    model = resolve(store, payload.get("model"))
+                    shown = await asyncio.to_thread(
+                        lessons.edit, model_scope(store, model), payload["id"], payload.get("text")
+                    )
+                    return JSONResponse({"ok": True, "label": shown,
+                                         "message": "Lesson reworded · the prompt and the next Deep Dream use your words"})
                 elif action == "undo_quick":
                     # Undo a Quick Dream: what it added leaves the prompt.
                     from . import quick
@@ -809,6 +888,36 @@ def api_routes(config, store, scheduler=None, *, release=None):
                         quick.undo, model_scope(store, model), payload.get("id")
                     )
                     return JSONResponse({"ok": True, "message": f"Quick Dream undone · {gone} preference{'s' if gone != 1 else ''} removed from new sessions"})
+                elif action == "download_plan":
+                    # What songe models <model> download would fetch, shown
+                    # before the user says yes; read from the file alone.
+                    from .models.library import materialize
+
+                    await asyncio.to_thread(
+                        materialize, Config.load(store.root), store, payload.get("model")
+                    )
+                    return JSONResponse(
+                        await asyncio.to_thread(
+                            original_download_plan, store, payload.get("model")
+                        )
+                    )
+                elif action == "download_original":
+                    # The user's yes to training from a GGUF's original
+                    # weights; the next Deep Dream downloads them.
+                    from .models.library import materialize
+                    from .models.registry import find, resolve, support
+
+                    await asyncio.to_thread(
+                        materialize, Config.load(store.root), store, payload.get("model")
+                    )
+                    model = resolve(store, payload.get("model"))
+                    await asyncio.to_thread(
+                        model_scope(store, model).set, "download_original", True
+                    )
+                    row = await asyncio.to_thread(find, store, model)
+                    if row and row.get("support") == "unsupported":
+                        await asyncio.to_thread(support, store, model, "pending")
+                    return JSONResponse({"ok": True, "download_original": True})
                 elif action == "auto_dream":
                     # A Dream already under way finishes either way.
                     from .models.library import materialize
@@ -887,10 +996,19 @@ def api_routes(config, store, scheduler=None, *, release=None):
                 "schedule_default_seconds",
                 "replace_loaded_model",
                 "cloud",
+                "deep_auto_start",
             }:
                 raise ValueError(
-                    "Settings: model, upstream, schedule_default_seconds, replace_loaded_model, cloud"
+                    "Settings: model, upstream, schedule_default_seconds, replace_loaded_model, cloud,"
+                    " deep_auto_start"
                 )
+            if "deep_auto_start" in payload:
+                on = payload.pop("deep_auto_start")
+                if not isinstance(on, bool):
+                    raise ValueError("deep_auto_start: true | false")
+                await asyncio.to_thread(store.set, "deep_auto_start", on)
+                if not payload:
+                    return JSONResponse(settings(config, store))
             if "cloud" in payload:
                 # Learn with a cloud model: its own store entry, the key goes
                 # to the keychain. Turning it on runs the probe first.
@@ -1190,5 +1308,17 @@ class LocalClient:
             store.invalidate_pending()
         elif action == "forget" and payload.get("confirm") is True:
             forget_experience(store)
+        elif action == "download_plan":
+            return original_download_plan(store, payload.get("model"))
+        elif action == "download_original":
+            from .models import registry
+
+            registry.migrate(self.config, store)
+            model = registry.resolve(store, payload.get("model"))
+            store.scoped(model).set("download_original", True)
+            row = registry.find(store, model)
+            if row and row.get("support") == "unsupported":
+                registry.support(store, model, "pending")
+            return {"ok": True, "download_original": True}
         else:
             raise ValueError("Unknown or unconfirmed control action")

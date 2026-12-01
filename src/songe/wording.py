@@ -115,6 +115,11 @@ def status_copy(data):
                 ],
             )
         )
+    if reason.startswith("Downloading ") and " from Hugging Face" in reason:
+        # A GGUF's original weights (songe models <model> download): said
+        # as is, the repository's name untouched.
+        title, _, detail = reason.partition(" · ")
+        return title, detail
     if data.get("paused") and not reason.startswith("pausing"):
         return "Paused", "Run songe resume to continue"
     if reason.startswith("pausing · "):
@@ -352,20 +357,80 @@ def gguf_untrainable(architecture):
     )
 
 
+OFFER_MARK = "download from Hugging Face · songe models "
+
+
+def gguf_original_offer(repo, size, model):
+    """Training needs the GGUF's original weights; nothing is fetched before
+    the user says so."""
+    return f"train from {repo} · about {size} {OFFER_MARK}{model} download"
+
+
+def whole_gb(count):
+    return f"{count / 1e9:.0f} GB" if count >= 1e9 else f"{count / 1e9:.1f} GB"
+
+
+def original_download_notice(plan):
+    """What songe models <model> download is about to do, before it asks."""
+    login = (
+        "using your Hugging Face login"
+        if plan.get("token")
+        else "without a Hugging Face login"
+    )
+    return (
+        f"This downloads {plan['repo']} (about {whole_gb(plan['bytes'])}) from "
+        f"Hugging Face (huggingface.co), {login}, into {plan['folder']}. "
+        f"{whole_gb(plan['free'])} free there. Songe will train from it instead "
+        f"of {plan['gguf']}. The download starts with the next Deep Dream; "
+        "songe status and the dashboard show its progress."
+    )
+
+
+def original_download_no_room(plan):
+    return (
+        f"Not enough free space to download {plan['repo']}: about "
+        f"{whole_gb(plan['needed'])} needed in {plan['folder']}, "
+        f"{whole_gb(plan['free'])} free there. Nothing was downloaded."
+    )
+
+
+def original_downloading(repo, done, total):
+    """The Now line and Flow line while the original weights download."""
+    amount = (
+        f"{done / 1e9:.0f} of {total / 1e9:.0f} GB" if total else whole_gb(done)
+    )
+    return f"Downloading {repo} from Hugging Face · {amount}"
+
+
+def original_downloaded(repo, size):
+    return (
+        f"Downloaded {repo} from Hugging Face · {whole_gb(size)}"
+        " · training starts from it"
+    )
+
+
+def original_download_stopped(repo, why):
+    return (
+        f"Download of {repo or 'the original weights'} from Hugging Face stopped"
+        f" · {why}"
+    )
+
+
 def model_problem(model):
     for item in [model, *(model.get("files") or [])]:
         reason = item.get("reason") or ""
         if item.get("support") == "unsupported" or item.get("status") == "unsupported":
-            if GGUF_MARK in reason:
+            if GGUF_MARK in reason or OFFER_MARK in reason:
                 return capitalize(reason) + "."  # says itself what is left
             if re.search("embedding", reason, re.I):
                 return (
                     "This model is for embeddings · Choose a chat model for learning."
                 )
-            if re.search(r"weights|not accessible", reason, re.I):
-                return "Local model files are unavailable · Download this model on this machine."
+            # Before "weights": the too-large reason says "weights alone need".
             if re.search("too large", reason, re.I):
                 return "This model is too large to train here · Choose a smaller model."
+            if re.search(r"weights|not accessible", reason, re.I):
+                return "Local model files are unavailable · Download this model on this machine."
             if re.search(r"adapter|format", reason, re.I):
                 return "This format cannot be trained directly · Choose the original model."
             return (
@@ -378,6 +443,20 @@ def model_problem(model):
         if re.search(r"fail|doctor|error", reason, re.I):
             return readable(reason) + " · Run songe doctor for help."
     return None
+
+
+# `songe sleep` on a machine with no GPU to train on (init: "records only").
+NO_TRAINING_GPU = "no GPU for training · Songe serves and records only"
+
+
+def cannot_learn(name, problem):
+    """`songe sleep` when no model can learn: the model's problem, in the
+    command line's lowercase."""
+    parts = problem.removesuffix(".").split(" · ")
+    return " · ".join(
+        [f"{name} can't learn"]
+        + [p[0].lower() + p[1:] if p[:2].istitle() else p for p in parts]
+    )
 
 
 DATA_NOUNS = {"train": "examples", "test": "conversations", "new": "new examples"}
@@ -710,6 +789,33 @@ def init_learning_line(learner=None, skipped=None):
     return f"auto-dream with {learner} · starts when idle · skipped {why}"
 
 
+def torch_missing_line(kind):
+    """`songe doctor`: a GPU Songe could train on, but no PyTorch for it."""
+    gpu = {"cuda": "NVIDIA", "rocm": "AMD"}[kind]
+    return (f"Training: {gpu} GPU found, PyTorch missing, so nothing learns"
+            " · fix: songe init (downloads the training runtime)")
+
+
+# `songe doctor`: Songe starts llama-server itself, and cannot find it.
+LLAMA_SERVER_MISSING = (
+    "llama-server: not found, so every request fails · install llama.cpp"
+    " (brew install llama.cpp, or a release from"
+    " https://github.com/ggml-org/llama.cpp/releases) so llama-server is on PATH"
+)
+
+
+def slow_kernels_line(requirements):
+    """`songe doctor` and a Deep Dream press: a model whose linear-attention
+    layers would run on the slow reference path (backends.quantized)."""
+    commands = []
+    if "flash-linear-attention" in requirements:
+        commands.append("pip install flash-linear-attention")
+    if "causal-conv1d" in requirements:
+        commands.append("pip install --no-build-isolation causal-conv1d")
+    return ("Speed: this model lacks fast linear-attention kernels, so a Deep Dream can take hours"
+            " · install in Songe's Python environment: " + "; ".join(commands))
+
+
 def missing_packages_wait(requirements):
     """A quantized model that cannot train until packages are installed."""
     quoted = " ".join(f'"{r}"' for r in requirements)
@@ -823,14 +929,24 @@ def flow_line(stage, text):
     return text
 
 
-# Learn with a cloud model (songe.cloud). Raise the version when the
+# Frontier distillation (songe.cloud). Raise the version when the
 # substance changes: everyone who turned it on accepts the new text again.
-CLOUD_DISCLAIMER_VERSION = 1
-CLOUD_DISCLAIMER_TITLE = "Learn with a cloud model"
+CLOUD_DISCLAIMER_VERSION = 2  # 2: practice scenes are sent too (practice/sfd); the judge's real excerpts named
+CLOUD_DISCLAIMER_TITLE = "Frontier distillation"
+# Accepted on its own (CLI --accept-codex-file-access, its own checkbox):
+# shown wherever Codex is chosen.
+CODEX_FILE_ACCESS = (
+    "Codex can read files on this machine while it answers: its sandbox blocks writing and"
+    " network access, not reading. Anything it reads is sent to OpenAI without Songe's"
+    " redaction. Choose Claude Code or an API provider if that is not acceptable."
+)
 
 
-def cloud_disclaimer(terms_url=""):
-    """What is sent, to whom and why, in plain words (CLI and page)."""
+def cloud_disclaimer(terms_url="", provider=""):
+    """What is sent, to whom and why, in plain words (CLI and page). An
+    agent CLI provider (Claude Code, Codex) adds what using its login means;
+    Codex's file access is a separate warning (CODEX_FILE_ACCESS)."""
+    agent = _agent_name(provider)
     terms = (
         f"The provider's terms apply ({terms_url})."
         if terms_url
@@ -842,17 +958,46 @@ def cloud_disclaimer(terms_url=""):
         " cloud model.",
         "During a Dream, Songe sends the moments it learns from to the provider you"
         " choose: the conversation up to that moment, your feedback, and your agent's"
-        " answers. The cloud model explains what went wrong and checks whether the new"
-        " version does better.",
-        "Before anything is sent, keys, tokens and passwords are removed and your home"
-        " folder is shown as ~. Code and file contents in those moments are sent.",
-        "Spending stops at a nightly budget you set. Every call is listed in the"
-        " Dream's record.",
+        " answers. The cloud model answers the check's yes/no question: does the new"
+        " version do what you asked?",
+        "It also sends practice scenes: made-up situations built from your agent's"
+        " system prompt, its tools and the lesson, to get a reference answer that your"
+        " own model rewrites in its own words and learns from. Nothing else changes.",
+        "These moments are excerpts of your real conversations: the code, file"
+        " contents and names in them are sent as they are. Before anything is sent,"
+        " keys, tokens and passwords are removed, email addresses, phone numbers and"
+        " IP addresses are replaced, and your home folder is shown as ~.",
+        ("Calls stop at a nightly number you set." if agent else "Spending stops at a nightly budget you set.")
+        + " Every call is listed in the Dream's record.",
         terms + " Some providers restrict using their outputs to train other models;"
         " Songe trains your local model on what it learns. You decide whether that"
         " fits.",
+        *agent_disclaimer(provider),
         "Turning it off stops all calls at once.",
     ]
+
+
+def _agent_name(provider):
+    from .cloud.catalog import AGENTS
+
+    return (AGENTS.get(provider) or {}).get("label")
+
+
+def agent_disclaimer(provider):
+    """The lines an agent CLI provider adds to the disclaimer ([] for an API)."""
+    agent = _agent_name(provider)
+    if not agent:
+        return []
+    lines = [f"This uses your own {agent} login and its plan. Its terms on automated use and"
+             " on using its answers to train another model apply, and usage counts against"
+             " your plan's limits."]
+    if provider == "codex":
+        # Live (2026-11-30, cut down by cloud/agents.LEAN): 4.7k tokens for a
+        # one-word question, 5.2k to 5.5k for 8 to 12 judged answers; up to
+        # about 17k for 12 of the longest.
+        lines.append("Each call uses roughly 5,000 to 17,000 tokens of your Codex plan, however"
+                     " short the question: Codex sends its own instructions every time.")
+    return lines
 
 
 def money(usd):
@@ -870,15 +1015,76 @@ def context_size(tokens):
 
 
 def cloud_line(cloud):
-    """`songe status`: one line while cloud learning is on (or why Songe
+    """`songe status`: one line while Frontier distillation is on (or why Songe
     turned it off), else None."""
     if not cloud or not cloud.get("enabled"):
         if cloud and cloud.get("off_reason"):
-            return f"Cloud learning off · {cloud['off_reason']}"
+            return f"Frontier distillation off · {cloud['off_reason']}"
         return None
     tonight = cloud.get("tonight") or {}
+    if cloud.get("kind") == "agent":
+        if cloud.get("limited"):
+            return f"Frontier distillation on · {cloud['limited']}"
+        return (
+            f"Frontier distillation on · {cloud.get('provider_label')} (your login)"
+            f" · {tonight.get('calls_counted', 0)} of {cloud.get('budget_calls')} calls tonight"
+        )
     spent = money(tonight.get("usd", 0.0)) if tonight.get("cost_known", True) else "cost unknown"
+    if tonight.get("estimated") and tonight.get("cost_known", True):
+        spent = "≈ " + spent
     return (
-        f"Cloud learning on · {cloud.get('model')} via {cloud.get('provider_label')}"
+        f"Frontier distillation on · {cloud.get('model')} via {cloud.get('provider_label')}"
         f" · {spent} of {money(cloud.get('budget_usd'))} tonight"
     )
+
+
+def report_words():
+    """The page's words for a Deep Dream's report (ui/wording.json), so the
+    terminal says it the same way."""
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).parent / "ui" / "wording.json"
+    words = json.loads(path.read_text(encoding="utf-8"))
+    return words["report"] | {"reason": words["reason"]}
+
+
+def refused_line(row, words):
+    template = words["refused"].get(row.get("reason")) or words["refused"]["other"]
+    drift = row.get("drift")
+    return template.format(
+        strength=row.get("strength"), reason=words["reason"].get(row.get("reason"), row.get("reason")),
+        better=row.get("better"), worse=row.get("worse"),
+        drift=f"{drift:.3f}" if measured(drift) else "–", limit=f"{row.get('limit'):g}" if measured(row.get("limit")) else "–",
+    )
+
+
+def report_lines(report):
+    """A Deep Dream's report as terminal lines: why it was refused (one line
+    per strength tried), its drift from the original against the limit,
+    training and check time, then per habit the answers that followed it
+    before and after, the notes that left, and the user's words it came from."""
+    if not report:
+        return []
+    words = report_words()
+    lines = [refused_line(row, words) for row in report.get("refused") or []]
+    drift = report.get("drift")
+    if drift:
+        lines.append(words["drift"].format(
+            strength=drift["strength"], drift=f"{drift['drift']:.3f}", limit=f"{drift['limit']:g}"))
+    times = [words[k].format(time=duration(v)) for k, v in (report.get("times") or {}).items()
+             if k in ("train", "check") and measured(v)]
+    if times:
+        lines.append(" · ".join(times))
+    lines.append(words["title"].format(basis=words["basis"].get(report.get("basis"), report.get("basis"))))
+    for habit in report.get("habits") or []:
+        counts = words["habit"].format(**habit) if habit.get("of") else words["no_moment"]
+        tail = f" · {words['retired']}" if habit.get("retired") else ""
+        lesson = " ".join(str(habit.get("lesson") or "").split())
+        lesson = lesson if len(lesson) <= 80 else lesson[:79] + "…"
+        lines.append(f"  {counts:<11} {lesson}{tail}")
+        said = " ".join(str(habit.get("said") or "").split())
+        if said:
+            said = said if len(said) <= 80 else said[:79] + "…"
+            lines.append(f"  {'':<11} {words['said'].format(said=said)}")
+    return lines

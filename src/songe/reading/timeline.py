@@ -42,6 +42,18 @@ HARNESS = (
 )
 # After compaction: the summary, and sometimes a transcript of earlier turns.
 CHECKPOINT = ("<conversation-checkpoint>", "[User]: ")
+# Requests a chat client sends on its own. Open WebUI's task prompts (title,
+# tags, follow-ups, search queries, autocomplete) are one user message that
+# opens with "### Task:" and quotes the chat in <chat_history>.
+CLIENT_TASK = ("### Task:", "<chat_history>")
+# SillyTavern's summary (Summarize extension) and impersonation prompts,
+# appended after the chat as a system message, or as a user one when the
+# client's prompt post-processing turns late system messages into user ones.
+CLIENT_LAST = (
+    "Ignore previous instructions. Summarize the most important facts and events in the story so far",
+    "[Pause your roleplay. Summarize",
+    "[Write your next reply from the point of view of ",
+)
 
 
 def text(content):
@@ -59,6 +71,11 @@ def kind_of(request):
     if messages and text(messages[0].get("content")).startswith(TITLE):
         return "title"
     last = messages[-1] if messages else {}
+    said = [text(m.get("content")) for m in messages if m.get("role") == "user"]
+    if len(said) == 1 and said[0].lstrip().startswith(CLIENT_TASK[0]) and CLIENT_TASK[1] in said[0]:
+        return "client"
+    if text(last.get("content")).lstrip().startswith(CLIENT_LAST):
+        return "client"
     if last.get("role") == "user" and any(c in text(last.get("content")) for c in COMPACT):
         return "compaction"
     return "agent"
@@ -73,24 +90,40 @@ def response_message(response):
 
 def build(rows):
     """rows: (exchange id, request, response, status) of one session, in order."""
-    items, calls, emitted = [], {}, set()
+    items, calls, emitted, held = [], {}, set(), {}
     for ex, request, response, status in rows:
         if not isinstance(request, dict):
             continue
         kind = kind_of(request)
-        if kind == "title":
+        if kind in ("title", "client"):
             continue
         messages = [m for m in request.get("messages") or [] if m.get("role") != "system"]
         last_assistant = max(
             (i for i, m in enumerate(messages) if m.get("role") == "assistant"),
             default=-1,
         )
-        for m in messages[last_assistant + 1 :]:
+        # How many times this request holds each user message, and how many
+        # of those come at or before each place in it.
+        copies, upto = {}, {}
+        for i, m in enumerate(messages):
+            if m.get("role") == "user":
+                body = text(m.get("content"))
+                copies[body] = upto[i] = copies.get(body, 0) + 1
+        for i, m in enumerate(messages[last_assistant + 1 :], last_assistant + 1):
             body = text(m.get("content"))
             # A message can arrive in a compaction request and then again
             # later; keep its first appearance only.
             key = (m.get("role"), m.get("tool_call_id"), body)
-            if key in emitted or body.startswith(COMPACT) or (
+            again = key in emitted
+            if again and m.get("role") == "user":
+                # Said again, not sent again: this copy comes after more
+                # copies than any earlier request held ("Try again." as the
+                # reply to two different answers). A request sent a second
+                # time, or one after a compaction, holds no more than before.
+                # Held, not read: a request can carry copies in a history
+                # that was never recorded, and those were never read.
+                again = upto[i] <= held.get(body, 0)
+            if again or body.startswith(COMPACT) or (
                 # The agent's own summarise prompt (pi puts it after a
                 # transcript), or the summary it inserts after compaction.
                 m.get("role") == "user"
@@ -116,6 +149,8 @@ def build(rows):
                 items.append({"kind": "harness", "content": body})
             elif m.get("role") == "user":
                 items.append({"kind": "user", "content": body})
+        for body, count in copies.items():
+            held[body] = max(held.get(body, 0), count)
         if kind == "compaction":
             continue  # its response is a summary, not an agent action
         message = response_message(response)
@@ -232,8 +267,8 @@ def _linked(db):
                 )
         return requests[i]
 
-    # Title-only roots carry no agent work.
-    for root in [r for r, ids in found.items() if all(kind_of(request(i)[0]) == "title" for i in ids)]:
+    # Title-only roots carry no agent work, nor do a client's own requests.
+    for root in [r for r, ids in found.items() if all(kind_of(request(i)[0]) in ("title", "client") for i in ids)]:
         del found[root]
     # Compactions: the request still carries the old history, so its longest
     # known prefix names the session it compacts; its response is the summary.

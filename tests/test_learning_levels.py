@@ -377,6 +377,31 @@ async def test_cancel_stops_a_pressed_dream_still_getting_ready(levels):
     assert store.get("paused") is False and store.get("requested_model") is None
 
 
+async def test_cancel_stops_a_deep_dream_waiting_for_memory(levels):
+    """Live (#333): a Deep Dream started after a long quiet period waited for
+    memory ("Deep Dream · when memory frees" on the page); Cancel answered
+    "No Dream to cancel" and only pause stopped it."""
+    import time
+
+    config, store, _ = levels
+    scheduler = ModelScheduler(config, store, SimpleNamespace())
+    scheduler.last_traffic = time.monotonic() - 2 * config.deep_quiet_seconds
+    scheduler.reason = (
+        "Waiting for memory: smallest calibrated work does not fit · 181.5 GB free"
+    )
+    assert scheduler.deep_quiet() >= config.deep_quiet_seconds
+    app = create_app(config, store, scheduler=scheduler)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://localhost"
+    ) as client:
+        response = await client.post(
+            "/api/control", json={"action": "cancel", "model": "other"}
+        )
+    assert response.json()["message"] == "Stopped · no Dream had started yet"
+    # Not started again at the next tick: only after a new long quiet period.
+    assert scheduler.deep_quiet() < config.deep_quiet_seconds
+
+
 async def test_a_manual_deep_dream_trains_with_auto_dream_off(levels):
     """Live run: with auto-dream off, Deep Dream said "nothing new to learn"
     though 110 practice scenes waited (the check ran before the request)."""
@@ -386,3 +411,37 @@ async def test_a_manual_deep_dream_trains_with_auto_dream_off(levels):
     scheduler = ModelScheduler(config, store, SimpleNamespace())
     assert "other" not in {m["id"] for m in scheduler.candidates()}
     assert "other" in {m["id"] for m in scheduler.candidates(asking="other")}
+
+
+async def test_a_tick_that_waited_for_a_finished_child_finds_it_gone(levels):
+    """A request interrupts training: wake() holds the lock, the child exits
+    and wake() finishes it. A tick that saw the exit code meanwhile waits for
+    the lock; when it gets it the child is already cleared. That was an
+    AttributeError, logged as a failed tick ("Sleep could not complete")
+    after a perfectly normal yield."""
+    import asyncio
+
+    config, store, _ = levels
+    scheduler = ModelScheduler(config, store, SimpleNamespace())
+    finished = []
+
+    async def finish():
+        finished.append(scheduler.process)
+        scheduler.process = None
+
+    scheduler.finish = finish
+    scheduler.process = SimpleNamespace(pid=1, returncode=0)
+    await scheduler.lock.acquire()  # wake() is finishing the child
+    tick = asyncio.create_task(scheduler.tick())
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not tick.done()  # it saw the exit code and waits for the lock
+    scheduler.process = None
+    scheduler.lock.release()
+    await tick  # nothing left to finish
+    assert finished == []
+    # A child nobody finished yet is still finished by the tick.
+    child = scheduler.process = SimpleNamespace(pid=2, returncode=0)
+    await scheduler.tick()
+    assert finished == [child] and scheduler.process is None
+
