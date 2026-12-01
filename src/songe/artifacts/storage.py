@@ -166,8 +166,42 @@ def purge_roots(store):
     (store.root / "artifact-roots.json").unlink(missing_ok=True)
 
 
+BNB_STATE_SUFFIXES = (".quant_state.bitsandbytes__nf4", ".quant_state.bitsandbytes__fp4")
+BNB_BUFFERS = (".absmax", ".quant_map", ".nested_absmax", ".nested_quant_map")
+
+
+def bnb_shape(file, start, tensor, packed):
+    """Read only the small serialized QuantState, never the packed weights."""
+    try:
+        first, last = tensor["data_offsets"]
+        if (
+            tensor.get("dtype") != "U8"
+            or not isinstance(first, int)
+            or not isinstance(last, int)
+            or first < 0
+            or not 0 < last - first <= 65536
+            or start + last > file.stat().st_size
+        ):
+            return None
+        with file.open("rb") as stream:
+            stream.seek(start + first)
+            shape = json.loads(stream.read(last - first))["shape"]
+        if not isinstance(shape, list) or not 1 <= len(shape) <= 8 or not all(
+            type(dimension) is int and 0 < dimension < 2**63 for dimension in shape
+        ):
+            return None
+        # BNB can store packed bytes in a floating dtype. Check the logical
+        # element count against that storage so corrupt metadata cannot shrink
+        # the budget. An odd matrix has one unused 4-bit slot in the last byte.
+        width = {"U8": 1, "I8": 1, "F16": 2, "BF16": 2, "F32": 4}.get(packed.get("dtype"))
+        capacity = 2 * width * math.prod(packed["shape"]) if width else 0
+        return shape if capacity - 1 <= math.prod(shape) <= capacity else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def tensor_sizes(model, rank):
-    """Read tensor headers only; no model runtime, allocations, or weights."""
+    """Read headers and small quantization metadata; no runtime or weights."""
     model = Path(model)
     dense, adapter = 0, 0
     config_file = model / "config.json"
@@ -188,6 +222,7 @@ def tensor_sizes(model, rank):
         and config.get("model_type") in packed_experts.REPACKED_TYPES
         else None
     )
+    headers, states = [], {}
     for file in model.glob("*.safetensors") if model.is_dir() else []:
         try:
             with file.open("rb") as stream:
@@ -195,13 +230,25 @@ def tensor_sizes(model, rank):
                 if not 0 < size <= min(file.stat().st_size, 100_000_000):
                     continue
                 header = json.loads(stream.read(size))
+            headers.append((file, header))
             for name, tensor in header.items():
-                if name == "__metadata__":
+                if name.endswith(BNB_STATE_SUFFIXES):
+                    states[name.rsplit(".quant_state.", 1)[0]] = (file, 8 + size, tensor)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    for file, header in headers:
+        try:
+            for name, tensor in header.items():
+                if name == "__metadata__" or name.endswith(BNB_STATE_SUFFIXES):
+                    continue
+                if any(name.endswith(suffix) and name.removesuffix(suffix) in states for suffix in BNB_BUFFERS):
                     continue
                 if name.endswith((".scales", ".biases")) and bits < 32:
                     continue
                 shape = list(tensor["shape"])
-                if (
+                if name in states:
+                    shape = bnb_shape(*states[name], tensor) or shape
+                elif (
                     tensor.get("dtype") == "U32"
                     and bits < 32
                     and name.endswith(".weight")
