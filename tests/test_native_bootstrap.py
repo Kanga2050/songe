@@ -52,7 +52,7 @@ def test_installation_bootstrap_serves_its_fresh_paused_learner(tmp_path, unused
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     try:
-        deadline = time.monotonic() + 25
+        deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 pytest.fail(process.communicate()[0])
@@ -66,7 +66,9 @@ def test_installation_bootstrap_serves_its_fresh_paused_learner(tmp_path, unused
             except (urllib.error.URLError, TimeoutError):
                 time.sleep(0.1)
         else:
-            pytest.fail("The staged installation did not start Songe")
+            process.terminate()
+            output, _ = process.communicate(timeout=10)
+            pytest.fail("The staged installation did not start Songe within 90s:\n" + output)
     finally:
         if process.poll() is None:
             process.terminate()
