@@ -39,7 +39,8 @@ def admission(config, store, monkeypatch):
         loaded_bytes=AsyncMock(return_value=6 * GB),
         owns_server=lambda: state.owned,
     )
-    platform = SimpleNamespace(name="linux", keep_awake=lambda _pid: None)
+    platform = SimpleNamespace(name="linux", keep_awake=lambda _pid: None,
+                               accelerators=lambda: busy.vram)
     scheduler = schedule.Scheduler(config, store, upstream, platform)
     monkeypatch.setattr(scheduler, "enough", AsyncMock(return_value=True))
     monkeypatch.setattr(scheduler, "restore", AsyncMock())
