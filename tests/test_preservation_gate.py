@@ -2,7 +2,10 @@
 from collections import Counter
 
 from songe.sleep import gate, judged, preservation, worker
-from tests.test_dreams_cycle import dreams  # noqa: F401
+from tests import test_dreams_cycle
+
+dreams = test_dreams_cycle.dreams
+REAL_CHOOSE_SCALE = gate.choose_scale
 
 
 def states(n=4):
@@ -32,10 +35,7 @@ def test_the_preservation_question_checks_sources_and_the_full_client_context():
 
 def test_native_gate_rejects_losses_even_when_every_new_lesson_moment_wins(dreams, monkeypatch):
     config, store = dreams
-    # The fixture patches choose_scale. Restore the real implementation.
-    from importlib import reload
-    choose = reload(gate).choose_scale
-    monkeypatch.setattr(gate, "choose_scale", choose)
+    monkeypatch.setattr(gate, "choose_scale", REAL_CHOOSE_SCALE)
     monkeypatch.setattr(preservation, "recorded", lambda *a, **kw: states())
     monkeypatch.setattr(judged, "answers", lambda backend, journal, steps, *a, **kw:
                         {s["id"]: {"text": "80", "tool_calls": [], "valid": True} for s in steps})
@@ -49,8 +49,8 @@ def test_native_gate_rejects_losses_even_when_every_new_lesson_moment_wins(dream
     worker.run(config, store)
     record = store.nights()[-1]["record"]
     assert record["preservation"]
-    assert all("Existing behavior lost" in row["reason"] for row in record["scales"].values())
-    assert not any(row["accepted"] for row in record["scales"].values())
+    assert all("Existing behavior lost" in row["reason"] for row in record["scale_evaluations"].values())
+    assert not any(row["accepted"] for row in record["scale_evaluations"].values())
 
 
 def test_recorded_states_keep_wrappers_and_separate_whole_conversations(store, monkeypatch):
