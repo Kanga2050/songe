@@ -511,9 +511,8 @@ async def write(store, reader, per_signal, *, limit=None, kept=0, most=0, contra
     With kept, rounds go on while a lesson is short of kept scenes (wanted);
     then each lesson's contrast scenes. Returns how many scenes were written
     (kept or not)."""
-    from ..reading.store import signals
-
     from .. import lessons as lesson_state
+    from ..reading.store import signals
     from . import sfd
 
     deadline = time.monotonic() + seconds if seconds else None
