@@ -1088,6 +1088,12 @@ def run(
         from . import judged
 
         moments = judged.moments(heldout) if config.learning == "dreams" else []
+        from . import preservation
+
+        preserved = journal.unit(
+            "preservation-states", lambda: preservation.recorded(store)
+        ) if config.learning == "dreams" else []
+        preserved_before = {s["id"]: preservation.reference(s) for s in preserved}
         before_answers = {}
         # The user is served the version in use with the Quick Dream notes in
         # the prompt, so that is what it answers with here. The candidate
@@ -1285,6 +1291,23 @@ def run(
                     False, "General behaviour drift exceeds the limit", general_drift=drift
                 ).dict(), "judged": []}
             verdicts = judged_outcomes(scale)
+            if preserved:
+                # Bare incumbent behavior in the real client wrapper: new notes
+                # must not hide a weight regression, and new-lesson wins must
+                # not pay for it. Keep these rows separate from improvement.
+                backend.scale_delta(baseline, trained, scale)
+                name = f"preservation-scale-{scale}"
+                after_preserved = judged.answers(backend, journal, preserved, name, check)
+                preservation_rows = judged.judge(
+                    backend, journal, preserved, preserved_before, after_preserved,
+                    name, check,
+                )
+                record.setdefault("preservation", {})[str(scale)] = preservation_rows
+                store.night(night, record=record)
+                rejected = preservation.check(preservation_rows)
+                if rejected is not None:
+                    rejected.general_drift = drift
+                    return {"early": rejected.dict(), "judged": list(verdicts.values())}
             judged_rows = [
                 {"id": s["id"], "conversation": s["conversation"], **{
                     k: verdicts[s["id"]][k] for k in (*judged.FIELDS, "served", "learned")
