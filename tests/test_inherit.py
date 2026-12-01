@@ -427,3 +427,38 @@ async def test_a_dream_checks_imported_lessons_even_with_nothing_to_write(config
     scheduler, _ = scheduler_for(config, store, monkeypatch, loaded=["learner"])
     await scheduler.read_sessions(practice=True, force=True, only="learner")
     assert checked == ["learner"]
+
+
+async def test_the_check_keeps_its_evidence_for_the_panel_and_forget_deletes_it(config, store):
+    old, new = imported_with_scenes(store)
+    reader = FakeReader({
+        "c1": ("feat: add parser", "feat: add parser"),
+        "r1": ("A 200-line README", "A 25-line README"),
+        "u1": ("def f():\n\treturn 1", "def f():\n    return 1"),
+    }, picks={"u1": "neither"})
+    await inherit.check_imported(new, reader)
+    saved = inherit.checks(new)["c1"]
+    assert len(saved["examples"]) == 2
+    first = saved["examples"][0]
+    assert first["verdict"] == "already" and first["judged"] == "same"
+    assert first["without"] == "feat: add parser" and first["with"] == "feat: add parser"
+    assert first["request"] == "task c1"
+    # A lesson the note helps keeps its evidence too, the helped scenes first.
+    assert inherit.checks(new)["r1"]["examples"][0]["judged"] == "with"
+    # The panel: counts and examples on the lesson it left out, nothing on the others.
+    panel = {lesson["text"]: lesson for lesson in lessons.deep_lessons(new)["lessons"]}
+    assert panel[COMMITS]["check"]["scenes"] == 2 and panel[COMMITS]["check"]["already"] == 2
+    assert panel[COMMITS]["check"]["examples"][0]["without"] == "feat: add parser"
+    assert panel[READMES]["check"] is None and panel[TABS]["check"] is None
+    # The examples quote practice scenes: forget deletes them with the scenes.
+    store.forget()
+    assert inherit.checks(new) == {}
+
+
+def test_what_the_judge_found_in_one_word():
+    assert inherit.judged({"changes": "same"}) == "same"
+    assert inherit.judged({"changes": ["both", "both"]}) == "both"
+    assert inherit.judged({"changes": ["before", "both"]}) == "without"
+    assert inherit.judged({"changes": ["after", "both"]}) == "with"
+    assert inherit.judged({"changes": ["after", "before"]}) == "unsure"
+    assert inherit.judged({"changes": "not both at the step"}) == "unsure"

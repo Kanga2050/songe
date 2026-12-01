@@ -574,6 +574,19 @@
   "deep_import_later": "Not now",
   "lesson_forgotten": "its conversations were forgotten · not practised",
   "lesson_already": "already does this · not trained",
+  "lesson_already_n": "already does this in {already} of {scenes} practice scenes · not trained",
+  "check_why": "Why",
+  "check_hide": "Hide",
+  "check_scene": "Practice scene: {request}",
+  "check_without": "Without the lesson",
+  "check_with": "With the lesson",
+  "check_judged": {
+    "same": "The same answer with and without the lesson",
+    "both": "The judge found both answers follow the lesson",
+    "without": "The judge found the answer without the lesson follows it better",
+    "with": "The judge found the answer with the lesson follows it better",
+    "unsure": "The judge could not tell"
+  },
   "ago": {
     "now": "just now",
     "minutes": "{n} min ago",

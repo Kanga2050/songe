@@ -321,6 +321,43 @@ def to_check(store):
     return out
 
 
+EXAMPLES = 2  # scenes kept per lesson as evidence for the panel
+EXAMPLE_CHARS = 300  # of each answer (practice.checks.changes shows as much)
+
+
+def judged(why):
+    """What the judge found, in one word: "same" (the two answers are the
+    same), "both" (both follow the lesson), "without" (the answer without
+    the lesson follows it better), "with" (the answer with it does) or
+    "unsure"."""
+    picks = why.get("changes")
+    if picks == "same":
+        return "same"
+    if not isinstance(picks, list):
+        return "unsure"
+    if "after" in picks and "before" not in picks:
+        return "with"
+    if "before" in picks and "after" not in picks:
+        return "without"
+    if picks and all(p == "both" for p in picks):
+        return "both"
+    return "unsure"
+
+
+def example(row, verdict, why):
+    """One checked scene as evidence: the request it opens with, this model's
+    answer without the lesson and with it, and the judge's finding. Practice
+    scenes are made up, but they reuse the agent's own prompt and tools, so
+    forget deletes these with the scenes (log.Store.forget)."""
+    from .reading.timeline import clip
+
+    first = next((m for m in row.get("messages") or [] if m.get("role") == "user"), {})
+    return {"scene": row.get("id"), "verdict": verdict, "judged": judged(why),
+            "request": clip(str(first.get("content") or ""), 160),
+            "without": clip(str(why.get("plain") or ""), EXAMPLE_CHARS),
+            "with": clip(str(why.get("taught") or ""), EXAMPLE_CHARS)}
+
+
 async def check_imported(store, reader, *, on_lesson=None):
     """Ask this model each imported lesson's scenes again, without and with
     the lesson's note, and keep the verdict per lesson (resumable: a lesson
@@ -333,16 +370,19 @@ async def check_imported(store, reader, *, on_lesson=None):
     n = 0
     for group, scenes in await asyncio.to_thread(to_check, store):
         by_id = {s["id"]: s for s in group}
-        verdicts = []
+        verdicts, examples = [], []
         for row in scenes:
             signal = by_id.get(row["signal_id"], group[0])
             agent = bool((row.get("scene") or {}).get("right_steps"))
             kept, why, _ = await changes(row, signal, reader, agent=agent)
             verdicts.append(scene_verdict(kept, why))
+            examples.append(example(row, verdicts[-1], why))
         verdict = lesson_verdict(verdicts)
+        # The evidence the panel shows: scenes that agree with the verdict first.
+        examples.sort(key=lambda e: e["verdict"] != ("already" if verdict == "already" else "needed"))
         saved = checks(store) | {group[0]["id"]: {
             "verdict": verdict, "scenes": len(verdicts), "already": verdicts.count("already"),
-            "at": time.time(), "signals": [s["id"] for s in group]}}
+            "at": time.time(), "signals": [s["id"] for s in group], "examples": examples[:EXAMPLES]}}
         await asyncio.to_thread(store.set, CHECKS, saved)
         n += 1
         if on_lesson:

@@ -181,19 +181,33 @@ def deep_lessons(store):
     """What a Deep Dream would practise and train, for the Dream panel and the
     lesson list, off ones included and marked, the user's wording applied.
     {"lessons": [{id, text, label, corrections, conversations, off, edited,
-    scenes, sources, from, already}], "on": n, "unread": conversations not
+    scenes, sources, from, already, check}], "on": n, "unread": conversations not
     read yet,
     "importable": inherit.offer}."""
     have = kept_scenes(store)
     from . import inherit
 
     known = inherit.already_known(store)
-    lessons = [entry(store, group, off, have) | {"already": all(s["id"] in known for s in group)}
-               for group, off in lesson_groups(store, have)]
+    checked = inherit.checks(store)
+    lessons = []
+    for group, off in lesson_groups(store, have):
+        already = all(s["id"] in known for s in group)
+        lessons.append(entry(store, group, off, have) | {"already": already,
+                                                         "check": already and check_of(checked, group) or None})
     lessons.sort(key=lambda lesson: (lesson["off"] or lesson["forgotten"], lesson["already"], -lesson["corrections"]))
     unread = len(reading.pending(store))
     on = [lesson for lesson in lessons if not (lesson["off"] or lesson["forgotten"] or lesson["already"])]
     return {"lessons": lessons, "on": len(on), "unread": unread, "importable": inherit.offer(store)}
+
+
+def check_of(checked, group):
+    """The "already does this" check behind a lesson (inherit.check_imported):
+    {scenes, already, examples}, the evidence the panel shows on a click."""
+    ids = {s["id"] for s in group}
+    found = next((c for c in checked.values() if c.get("verdict") == "already" and ids & set(c.get("signals") or [])),
+                 None)
+    return found and {k: found.get(k) for k in ("scenes", "already", "examples")} | {
+        "examples": list(found.get("examples") or [])}
 
 
 def kept_scenes(store):

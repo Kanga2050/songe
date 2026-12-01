@@ -281,11 +281,14 @@ or by auto-dream:
   least two (`ALREADY_SHARE`, `MIN_ALREADY`): the lesson is not
   practised or trained while it has only imported signals (a correction of
   this model's own brings it back); otherwise it is trained. Verdicts per
-  learner key `imported_checks`; the panel marks the lesson `already` and
+  learner key `imported_checks` (with up to 2 example scenes each: request,
+  this model's answer without and with the lesson, what the judge found;
+  forget deletes them); the panel marks the lesson `already`, shows how
+  many scenes said so, opens the examples on a click (`check`), and
   leaves it out of `on`.
 - The cycle section carries `lessons` ([{id, text, count, added_at, edited}]),
   `deep_lessons` ({lessons: [{id, text, label, corrections, conversations,
-  off, edited, scenes, sources, from, forgotten, already}], on, unread, importable}: `from` the
+  off, edited, scenes, sources, from, forgotten, already, check}], on, unread, importable}: `from` the
   model an imported lesson came from, else null; what a Deep Dream would practise
   and train, off ones included and marked; `unread` conversations not read
   yet; `sources` where a lesson comes from, newest first, at most 6:

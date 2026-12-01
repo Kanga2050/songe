@@ -402,11 +402,28 @@ function deepLessonItem(model, l, pick) {
   if (box) box.addEventListener('change', () => control('lesson_off', {model, id: l.id, off: !box.checked}));
   // The whole lesson, clamped to three lines (all of it in the editor), its
   // evidence a muted line under it; the checkbox and Edit at the sides.
-  return el('li', {class: `lesson-row${l.off || l.already ? ' off' : ''}${l.already ? ' already' : ''}`}, box,
+  // Already does this: how many practice scenes said so, and on a click the
+  // scenes themselves (this model's answers without and with the lesson).
+  const check = l.already && l.check, open = check && expanded.has(`check:${l.id}`);
+  const already = l.already ? ` · ${check ? fill(W.lesson_already_n, check) : W.lesson_already}` : '';
+  return el('li', {class: `lesson-row${l.off ? ' off' : ''}${l.already ? ' already' : ''}`}, box,
     el('div', {class: 'lesson-main'},
       el('span', {class: 'lesson-text', title: l.text}, l.text),
-      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}${l.forgotten ? ` · ${W.lesson_forgotten}` : ''}${l.already ? ` · ${W.lesson_already}` : ''}`)),
+      el('span', {class: 'lesson-facts'},
+        sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}${l.forgotten ? ` · ${W.lesson_forgotten}` : ''}${already}`),
+        check?.examples?.length ? el('button', {type: 'button', class: 'text-action check-why', 'aria-expanded': String(Boolean(open)),
+          onclick: e => { e.stopPropagation(); toggle(`check:${l.id}`); }}, open ? W.check_hide : W.check_why) : null),
+      open ? checkEvidence(check) : null),
     pick ? el('button', {type: 'button', class: 'outline-small lesson-edit-link', onclick: () => startEditing(l)}, W.lesson_edit) : null);
+}
+// The scenes behind "already does this": the request, both answers, the judge.
+function checkEvidence(check) {
+  return el('div', {class: 'check-evidence'}, check.examples.map(e => el('div', {class: 'check-example'},
+    e.request ? el('p', {class: 'check-request muted'}, fill(W.check_scene, {request: e.request})) : null,
+    el('div', {class: 'check-pair'},
+      el('div', {class: 'check-answer'}, el('h5', {}, W.check_without), el('pre', {}, e.without || '—')),
+      el('div', {class: 'check-answer'}, el('h5', {}, W.check_with), el('pre', {}, e.with || '—'))),
+    el('p', {class: 'check-judged'}, W.check_judged[e.judged] || W.check_judged.unsure))));
 }
 
 // ---- The Deep Dream panel: what it trains, before it starts ----
