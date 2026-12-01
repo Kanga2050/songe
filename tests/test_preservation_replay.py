@@ -60,3 +60,15 @@ def test_replay_exchange_ids_never_advance_practice_watermarks(dreams, monkeypat
     assert "preserve:old" in Model.pools[0]
     assert "preserve:old" not in record["practice_revisions"]
     assert record["watermark"] < 90000
+
+
+def test_calibration_covers_replay_contexts_before_training_admission(store, monkeypatch):
+    from songe.sleep import calibration_state
+
+    sample = {"id": "preserve:wide", "conversation": "other", "source_id": 1234,
+              "context": [{"role": "user", "content": "source material " * 1000}], "hindsight": []}
+    monkeypatch.setattr(preservation, "recorded", lambda *a, **kw: [sample])
+    config = Config(preservation_replay=8)
+    assert sample in calibration_state.sample_pool(store, config)
+    assert calibration_state.sample_revisions(store, config)[sample["id"]] == 1234
+    assert sample not in calibration_state.sample_pool(store, replace(config, preservation_replay=0))

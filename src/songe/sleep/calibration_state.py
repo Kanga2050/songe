@@ -30,10 +30,16 @@ def sample_pool(store, config=None):
     # left every scene above the measured size, deferred in every slice.
     from ..practice.pool import practice_steps
 
+    replay = []
+    if getattr(config, "preservation_replay", 0):
+        from .preservation import recorded
+
+        replay = recorded(store, checking=False, limit=config.preservation_replay)
     return (
         list(steps.values())
         + practice_steps(store)
         + practice_steps(store, split="held_out")
+        + replay
     )
 
 
@@ -79,6 +85,11 @@ def sample_revisions(store, config=None):
         from ..practice.pool import practice_revisions
 
         found |= practice_revisions(store)
+        if getattr(config, "preservation_replay", 0):
+            from .preservation import recorded
+
+            found |= {s["id"]: revision_id(s) for s in recorded(
+                store, checking=False, limit=config.preservation_replay)}
     return found
 
 
