@@ -248,9 +248,13 @@ def test_checkpointed_chunk_gradient_matches_dense_response_only(
     backend.model.eval()
     value, actual, tokens = backend.train_step(step, seed=8)
     assert tokens == len(y)
-    assert value == pytest.approx(expected.item(), rel=2e-5, abs=1e-7)
+    # Two exact paths summed in different orders: float32 rounding moves the
+    # loss by up to a few 1e-7 whatever its size (2.4e-7 on CI's CPU, #309),
+    # far below the 3% a real mismatch showed.
+    assert value == pytest.approx(expected.item(), rel=2e-5, abs=1e-6)
     for (name, _), gradient in zip(params, gradients, strict=True):
-        torch.testing.assert_close(actual[name], gradient, atol=2e-7, rtol=3e-4)
+        # The same rounding reaches the gradients: 3.1e-7 on CI's CPU (#309).
+        torch.testing.assert_close(actual[name], gradient, atol=1e-6, rtol=3e-4)
     with backend.base():
         h = backend._response_hidden(teacher, y)
         expected_logprob = (
