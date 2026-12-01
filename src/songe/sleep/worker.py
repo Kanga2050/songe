@@ -954,9 +954,12 @@ def run(
             name += "-" + gate_key(steps)
             rows = journal.load(name, [])
             gate_progress("refs:" + name, len(rows))
-            for step in steps[len(rows) :]:
+            from .evaluate import REFERENCE_BATCH
+
+            width = REFERENCE_BATCH if callable(getattr(backend, "rollouts", None)) else 1
+            for start in range(len(rows), len(steps), width):
                 check()
-                rows.extend(references(backend, [step], cache=reference_cache))
+                rows.extend(references(backend, steps[start:start + width], cache=reference_cache))
                 journal.commit(name, rows)
                 gate_progress("refs:" + name, len(rows))
             return rows

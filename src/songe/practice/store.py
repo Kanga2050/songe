@@ -20,6 +20,7 @@ import time
 from ..reading import timeline
 from ..reading.client import Stopped
 from ..reading.views import shorten_paths
+from ..redact import redact_secrets_value
 from . import prompts as P
 from .checks import check
 from .frame import build_path, build_scene, frame_from_request, walked
@@ -170,6 +171,9 @@ def counts(store):
 
 
 def save(store, row):
+    # A key or password from the conversation a scene was framed on (its
+    # system prompt, the message it copies the kind of) is never trained on.
+    row = redact_secrets_value(row)
     with store.connect() as db:
         db.execute(
             "INSERT OR REPLACE INTO practice(id,model_id,signal_id,payload,kept,\"drop\",created) VALUES (?,?,?,?,?,?,?)",
@@ -218,7 +222,7 @@ async def write_one(store, reader, signal, variant, request, items, lessons, wor
         tools=P.tools_section(request.get("tools"), tools),
         examples=json.dumps(P.TEMPLATE),
     )
-    scene = await reader.ask(prompt, P.DREAM_SCHEMA, "dream", temperature=0.8, max_tokens=4000)
+    scene = await reader.ask(prompt, P.scene_schema(request.get("tools"), tools), "dream", temperature=0.8, max_tokens=4000)
     row = {
         "id": f"{signal['id']}#v{variant}",
         "signal_id": signal["id"],

@@ -30,6 +30,7 @@ diagnostic: it scored the original model's text, not the candidate's.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 
@@ -362,7 +363,7 @@ def verdict(text):
     return found.group(1).lower() == "yes" if found else None
 
 
-def outcome(backend, step, before, after, store=None, asked=None):
+def outcome(backend, step, before, after, store=None, asked=None, ask=None):
     """win / loss / tie for the candidate at this moment, and why.
 
     Each answer is judged on its own against the user's feedback: a win when
@@ -380,8 +381,10 @@ def outcome(backend, step, before, after, store=None, asked=None):
     record). A cloud reply that can't be read or a cloud model that can't be
     asked leaves the decision to the local judge, with the reason kept.
     asked: the cloud verdicts already asked in a batch (asked_up_front), or
-    the reason they couldn't be; None asks here, one answer per call.
-    Returns (outcome, by) without a store, (outcome, by, info) with one."""
+    the reason they couldn't be; None asks here, one answer per call, with
+    ask(step, answer) when the caller keeps verdicts (judge: one per
+    question a Dream). Returns (outcome, by) without a store, (outcome, by,
+    info) with one."""
     if identical(before, after):
         return ("tie", "same") if store is None else ("tie", "same", {})
     was, now = does(backend, step, before), does(backend, step, after)
@@ -399,8 +402,9 @@ def outcome(backend, step, before, after, store=None, asked=None):
             return (*local, {"judge": "local"} | ({"cloud_unavailable": why} if why else {}))
         from .. import cloud
 
+        ask = ask or (lambda s, a: does_in_cloud(store, s, a))
         try:
-            cloud_was, cloud_now = does_in_cloud(store, step, before), does_in_cloud(store, step, after)
+            cloud_was, cloud_now = ask(step, before), ask(step, after)
         except cloud.Unavailable as exc:
             return (*local, {"judge": "local", "cloud_unavailable": exc.reason})
     if cloud_was is None or cloud_now is None:
@@ -424,9 +428,16 @@ def judge(backend, journal, steps, before, after, name, check, store=None):
     for every moment, resumable (a cloud verdict is paid for once). On a
     coding-agent CLI the moments not judged yet are asked up front, many
     answers a call (asked_up_front), and each moment's outcome then uses
-    its own two verdicts."""
+    its own two verdicts. Asked one answer a call, the answer in use is the
+    same at every strength: its cloud verdict is asked once a Dream, not
+    once per strength (live: 6 of 22 judge calls of a night repeated a
+    question already answered)."""
     def key(sid):
         return f"judged-{name}-verdict-{sid}"
+
+    def ask_once(step, answer):
+        found = hashlib.sha256(prompt_for(step, answer).encode("utf-8")).hexdigest()[:20]
+        return journal.unit(f"judged-cloud-{found}", lambda: does_in_cloud(store, step, answer))
 
     asked = {}
     if store is not None and batched(store):
@@ -446,7 +457,7 @@ def judge(backend, journal, steps, before, after, name, check, store=None):
         result = journal.unit(
             key(step["id"]),
             lambda step=step: list(outcome(backend, step, before[step["id"]], after[step["id"]], store,
-                                           asked.get(step["id"]))),
+                                           asked.get(step["id"]), ask_once)),
         )
         info = result[2] if len(result) > 2 else {}
         rows.append({"id": step["id"], "conversation": step["conversation"], "outcome": result[0],

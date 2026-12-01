@@ -54,6 +54,7 @@ without one, Songe proxies and records only.
 - **Stays out of the way.** Runs only when your agent is quiet, memory is free
   and the battery is fine, and stops the moment you are back.
 - **Private.** No account, no telemetry, no cloud unless you opt in.
+  Keys and passwords in a conversation are never learned.
 - **Frontier distillation (optional).** `songe distill on` lets the nightly
   Dream learn with a frontier model: through an API you choose, or the Claude
   Code or Codex you are already logged in to. It judges the check and writes
