@@ -61,7 +61,9 @@ def chosen_gpus(gpus, count, uuid_of):
     that torch_options.gpus names: "all", or a list of positions and UUIDs.
     uuid_of(position) gives that GPU's UUID. Training-side and telemetry-side
     both resolve the choice through this one function."""
-    if gpus in (None, "all"):
+    if gpus in (None, "first"):
+        return [0] if count else []
+    if gpus == "all":
         return list(range(count))
     if isinstance(gpus, (str, int)):
         gpus = [gpus]
@@ -87,8 +89,9 @@ class TrainingPlatform:
     """Probe only the devices the backend trains on, preserving missing sensors.
 
     An explicit torch_options.device ("cuda:1") is one GPU, as before. Left
-    to "auto", training uses the GPUs torch_options.gpus names ("all" by
-    default), and every one of them is watched."""
+    to "auto", training uses the GPUs torch_options.gpus names (the first
+    by default, "all" to split the model over every GPU), and every one of
+    them is watched."""
 
     def __init__(self, platform, config):
         self.platform, self.name = platform, platform.name
@@ -98,7 +101,7 @@ class TrainingPlatform:
         if self.linux_mlx:
             return
         requested = config.torch_options.get("device", "auto")
-        gpus = config.torch_options.get("gpus", "all")
+        gpus = config.torch_options.get("gpus", "first")
         devices = platform.accelerators() if platform.name != "darwin" else []
         if requested.startswith("xpu"):
             raise ValueError(

@@ -31,10 +31,14 @@ from pathlib import Path
 
 import modal
 
-MODEL = "Qwen/Qwen2.5-0.5B-Instruct"  # Apache-2.0, small, no remote code
+# Apache-2.0, small, no remote code. SONGE_CHECK_MODEL, SONGE_CHECK_MINUTES and
+# SONGE_CHECK_MEMORY_FRACTION (the share of each GPU Songe may use, to make a
+# big card stand in for a smaller one) are for manual multi-GPU runs.
+MODEL = os.environ.get("SONGE_CHECK_MODEL", "Qwen/Qwen2.5-0.5B-Instruct")
 GPU = os.environ.get("SONGE_CHECK_GPU", "L4")
 GPUS = int(GPU.partition(":")[2] or 1)
-TIMEOUT_MINUTES = 40
+TIMEOUT_MINUTES = int(os.environ.get("SONGE_CHECK_MINUTES", "40"))
+MEMORY_FRACTION = float(os.environ.get("SONGE_CHECK_MEMORY_FRACTION", "1.0"))
 
 if modal.is_local():
     wheel = Path(os.environ.get("SONGE_WHEEL", ""))
@@ -45,13 +49,19 @@ else:
     wheel, WHEEL_NAME = None, os.environ["SONGE_WHEEL_NAME"]
 
 image = modal.Image.debian_slim(python_version="3.12").env(
-    {"HF_HOME": "/root/hf", "SONGE_WHEEL_NAME": WHEEL_NAME, "SONGE_CHECK_GPU": GPU}
+    {"HF_HOME": "/root/hf", "SONGE_WHEEL_NAME": WHEEL_NAME, "SONGE_CHECK_GPU": GPU,
+     "SONGE_CHECK_MODEL": MODEL, "SONGE_CHECK_MINUTES": str(TIMEOUT_MINUTES),
+     "SONGE_CHECK_MEMORY_FRACTION": str(MEMORY_FRACTION)}
 )
 if wheel is not None:
     image = image.add_local_file(wheel, f"/root/wheel/{WHEEL_NAME}", copy=True)
 image = image.run_commands(f"pip install '/root/wheel/{WHEEL_NAME}[cuda]'")
 if GPUS > 1:
-    image = image.run_commands("pip install 'pytest>=9,<10' 'jinja2>=3.1,<4' 'numpy>=1.26,<3' tokenizers")
+    # flash-linear-attention: Qwen3.5/3.8's linear-attention layers otherwise
+    # run on transformers' reference path, hours for a 27B check (#337).
+    image = image.run_commands(
+        "pip install 'pytest>=9,<10' 'jinja2>=3.1,<4' 'numpy>=1.26,<3' tokenizers flash-linear-attention"
+    )
     if modal.is_local():
         tests = Path(__file__).resolve().parents[2] / "tests"
         image = image.add_local_dir(tests, "/root/check/tests", copy=True)
@@ -157,7 +167,10 @@ def dream():
         min_train=3,
         min_heldout=3,
         min_new=1,
+        memory_fraction=MEMORY_FRACTION,
     )
+    if GPUS > 1:
+        config.torch_options = {"gpus": "all"}
     store = Store(root)
     recorded = seed(store)
     result = worker.run(config, store, slice_seconds=TIMEOUT_MINUTES * 60)
@@ -181,7 +194,7 @@ def dream():
         "adopted version on disk": not result.get("accepted")
         or (Path(candidate.get("artifact", "/missing")) / "adapter_model.safetensors").is_file(),
     }
-    return {
+    found = {
         "songe": songe.__version__,
         "model": MODEL,
         "recorded": recorded,
@@ -202,6 +215,8 @@ def dream():
             else {}
         ),
     }
+    print("SONGE_CHECK_RESULT " + json.dumps(found, default=str), flush=True)
+    return found
 
 
 @app.local_entrypoint()

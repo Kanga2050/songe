@@ -14,9 +14,10 @@ def uuid_of(i):
     return UUIDS[i].removeprefix("GPU-")  # torch writes UUIDs without the prefix
 
 
-def test_all_is_every_visible_gpu_in_order():
+def test_all_is_every_visible_gpu_in_order_and_first_the_default():
     assert chosen_gpus("all", 3, uuid_of) == [0, 1, 2]
-    assert chosen_gpus(None, 2, uuid_of) == [0, 1]
+    assert chosen_gpus("first", 3, uuid_of) == [0]
+    assert chosen_gpus(None, 2, uuid_of) == [0]
 
 
 def test_positions_and_uuids_name_the_same_gpus():
@@ -41,9 +42,15 @@ def three_cards(monkeypatch):
     return devices, platform
 
 
-def test_auto_trains_on_and_watches_every_gpu(config, three_cards):
+def test_by_default_one_gpu_is_trained_on_and_watched(config, three_cards):
     devices, platform = three_cards
-    chosen = TrainingPlatform(platform, config)  # device auto, gpus all
+    assert snapshot(TrainingPlatform(platform, config)).vram == (devices[0],)
+
+
+def test_all_trains_on_and_watches_every_gpu(config, three_cards):
+    devices, platform = three_cards
+    config.torch_options = {"gpus": "all"}
+    chosen = TrainingPlatform(platform, config)
     assert chosen.indices == [0, 1, 2]
     assert snapshot(chosen).vram == tuple(devices)
 
@@ -69,6 +76,7 @@ def test_positions_follow_the_visible_list(config, three_cards, monkeypatch):
     """With CUDA_VISIBLE_DEVICES torch numbers only the listed cards."""
     devices, platform = three_cards
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,GPU-aaaa")
+    config.torch_options = {"gpus": "all"}
     chosen = TrainingPlatform(platform, config)
     assert chosen.indices == [2, 0]
     config.torch_options = {"gpus": [1]}
@@ -93,6 +101,7 @@ def test_select_devices_resolves_like_the_guard():
     )
     devices = select_devices(torch, TorchOptions(gpus=["GPU-cccc-3333", 0]))
     assert [(d.type, d.index) for d in devices] == [("cuda", 2), ("cuda", 0)]
-    assert len(select_devices(torch, TorchOptions())) == 3
+    assert len(select_devices(torch, TorchOptions(gpus="all"))) == 3
+    assert [d.index for d in select_devices(torch, TorchOptions())] == [0]
     one = select_devices(torch, TorchOptions(device="cuda:1"))
     assert [d.type for d in one] == ["cuda:1"]  # passed through as asked

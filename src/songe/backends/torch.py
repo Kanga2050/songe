@@ -27,10 +27,11 @@ UPDATES = ("update", "update_conv_state", "update_recurrent_state")
 class TorchOptions:
     # Options may be overridden with config.torch_options (dict or this class).
     device: str = "auto"
-    # With device "auto" on CUDA: the GPUs to train on, "all" or a list of
-    # positions (torch's numbering, PCI order) and UUIDs. Several GPUs split
-    # the model's layers between them (each holds part of the weights).
-    gpus: object = "all"
+    # With device "auto" on CUDA: the GPUs to train on. "first" (the default,
+    # one GPU as before), "all", or a list of positions (torch's numbering,
+    # PCI order) and UUIDs. Several GPUs split the model's layers between
+    # them (each holds part of the weights).
+    gpus: object = "first"
     force_cpu: bool = False  # CPU training is an explicit choice, serving is fine.
     temperature: float = 0.8  # Match the MLX rollout sampler.
     top_p: float = 0.95
