@@ -242,7 +242,13 @@ def dismiss(store):
 # ---- Already does this: the imported lessons the new model already follows ----
 
 CHECKS = "imported_checks"  # per learner: {lesson id: {verdict, scenes, already, at, signals}}
-CHECK_SCENES = 3  # scenes asked per lesson
+CHECK_SCENES = 10  # scenes asked per lesson, at most
+# A lesson is "already" done when at least this share of its scenes say so,
+# and at least MIN_ALREADY of them: 7 of 9 is, 3 of 5 is not, and one scene
+# alone never decides (live, Qwen3.8-27B: 2 of 19 scenes the model needed
+# were judged "already").
+ALREADY_SHARE = 0.7
+MIN_ALREADY = 2
 
 
 def scene_verdict(kept, why):
@@ -263,13 +269,18 @@ def scene_verdict(kept, why):
 
 
 def lesson_verdict(verdicts):
-    """A lesson is "already" done only when every scene asked says so; any
-    scene where the note helps makes it "needed"; else "unknown" (trained,
-    as any lesson is: the check only spares work it is sure of)."""
+    """A lesson is "already" done when at least ALREADY_SHARE of the scenes
+    asked say so, and at least MIN_ALREADY; otherwise "needed" when a scene
+    showed the note helps, else "unknown" (both trained, as any lesson is).
+    An unsure scene counts against "already". Every scene had to agree at
+    first; the judge often prefers the stored answer when both follow the
+    lesson (live: 1 of 8 lessons the model followed was found, 3 of 8 by a
+    share)."""
+    already = verdicts.count("already")
+    if already >= MIN_ALREADY and already >= ALREADY_SHARE * len(verdicts):
+        return "already"
     if "needed" in verdicts:
         return "needed"
-    if verdicts and all(v == "already" for v in verdicts):
-        return "already"
     return "unknown"
 
 

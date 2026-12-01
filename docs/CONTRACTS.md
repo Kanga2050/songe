@@ -273,11 +273,12 @@ or by auto-dream:
   counted in `on`: without their conversations they cannot be practised.
   Already does this (`inherit.check_imported`, before practice is written,
   in idle time or a pressed Deep Dream): each imported lesson that is on
-  and has scenes from its model has up to 3 of them asked again of this
+  and has scenes from its model has up to 10 of them asked again of this
   model, without and with the note (`practice.checks.changes`). A scene
   says "already" when the answer is the same or the judge never prefers
   the one with the note and finds this one follows; "needed" when the note
-  helps; else "unknown". Every scene "already": the lesson is not
+  helps; else "unknown". At least 70% of its scenes "already", and at
+  least two (`ALREADY_SHARE`, `MIN_ALREADY`): the lesson is not
   practised or trained while it has only imported signals (a correction of
   this model's own brings it back); otherwise it is trained. Verdicts per
   learner key `imported_checks`; the panel marks the lesson `already` and

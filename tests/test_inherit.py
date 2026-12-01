@@ -302,7 +302,8 @@ def imported_with_scenes(store):
     learned(old)
     add_signal(old, "u1", TABS, exchanges={"8": 8}, session="s8")
     for sid in ("c1", "r1", "u1"):
-        marked_scene(old, sid)
+        for n in (1, 2):  # one scene alone never decides
+            marked_scene(old, sid, n)
     inherit.import_lessons(new)
     return old, new
 
@@ -318,6 +319,13 @@ def test_scene_and_lesson_verdicts():
     assert inherit.lesson_verdict(["already", "needed"]) == "needed"
     assert inherit.lesson_verdict(["already", "unknown"]) == "unknown"
     assert inherit.lesson_verdict([]) == "unknown"
+    # At least 70% of the scenes, and at least two: 7 of 9 is, 3 of 5 is not.
+    assert inherit.lesson_verdict(["already"] * 7 + ["needed"] * 2) == "already"
+    assert inherit.lesson_verdict(["already"] * 3 + ["needed"] * 2) == "needed"
+    assert inherit.lesson_verdict(["already"] * 2 + ["needed"]) == "needed"  # 67%
+    assert inherit.lesson_verdict(["already"] * 7 + ["unknown"] * 3) == "already"
+    assert inherit.lesson_verdict(["already"] * 6 + ["unknown"] * 4) == "unknown"
+    assert inherit.lesson_verdict(["already"]) == "unknown"  # one scene never decides
 
 
 async def test_an_imported_lesson_the_model_already_follows_is_not_trained(config, store):
