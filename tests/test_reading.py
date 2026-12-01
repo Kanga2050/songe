@@ -772,7 +772,9 @@ ANSWERS = {
 
 
 def args(**given):
-    return {k: given.get(k, "") for k in ("path", "pattern", "command", "code", "content")}
+    from songe.practice.prompts import ARG_FIELDS
+
+    return {k: given.get(k, "") for k in ARG_FIELDS}
 
 
 # A scene that builds: one file, the agent reads it, then runs the tests.

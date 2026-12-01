@@ -714,3 +714,35 @@ def test_calibration_revisions_exclude_contrast_without_a_training_lesson(store,
         "complete": True, "policy": calibration_state.policy_key(config),
         "pool": calibration_state.revisions_key(expected)}})
     assert not calibration_state._needs_growth(config, store)
+
+
+def test_a_scene_calls_the_agents_own_tools_with_json_arguments():
+    """A mail agent has list_inbox and archive, not read or shell: its scenes
+    call those, their arguments written as one JSON object."""
+    from songe.practice.frame import build
+
+    tools = [{"type": "function", "function": {"name": "archive", "parameters": {
+        "type": "object", "properties": {"id": {"type": "string"}, "folder": {"type": "string"}},
+        "required": ["id", "folder"]}}}]
+    step = {"say": "", "tool": "archive", "args": {"path": "", "json": '{"id": "t7", "folder": "@receipts"}'},
+            "output": "Archived t7 to @receipts"}
+    scene = {"request": "Sort the remittance mails.", "steps": [step],
+             "moment": {"kind": "user_message", "agent_said": "Done.", "user_message": "And the other one?"}}
+    messages, problems, _ = build(scene, {"system": "", "tools": tools, "workdir": "/tmp/work/mail"})
+    assert problems == []
+    call = messages[1]["tool_calls"][0]["function"]
+    assert call["name"] == "archive" and json.loads(call["arguments"]) == {"id": "t7", "folder": "@receipts"}
+    assert messages[2]["content"] == "Archived t7 to @receipts"
+    step["args"]["json"] = "not json"
+    assert any("not a JSON object" in p for p in build(scene, {"system": "", "tools": tools, "workdir": "/w"})[1])
+
+
+def test_an_agent_without_file_tools_is_told_its_scenes_use_its_own():
+    from songe.practice.prompts import tools_section
+
+    mail = [{"type": "function", "function": {"name": n, "parameters": {"properties": {"id": {}}}}}
+            for n in ("list_inbox", "read_email", "archive")]
+    said = tools_section(mail, mail)
+    assert "no file or shell tools" in said and "- archive(id)" in said
+    coding = [{"type": "function", "function": {"name": "bash"}}]
+    assert "no file or shell tools" not in tools_section(coding, coding)

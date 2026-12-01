@@ -18,11 +18,11 @@ TOPICS = [
 DISTANCE = {
     "task": "of the same kind as the original, but in a different project with different file names, function names and values. It must not be the same task.",
     "kind": "of the same kind of task as the original (the same kind of game, the same kind of code change), in a different project with different names and values.",
-    "always": "of any kind of coding work where the lesson still applies, in a different project. If it fits, set it in {topic}.",
+    "always": "of any kind of work this agent does where the lesson still applies, in a different project. If it fits, set it in {topic}.",
 }
 
 # The arguments the dreamed steps may use, as plain named fields; empty ones are dropped.
-ARG_FIELDS = ["path", "pattern", "command", "code", "content"]
+ARG_FIELDS = ["path", "pattern", "command", "code", "content", "json"]
 DREAM_TOOLS = ["read", "grep", "glob", "write", "shell", "execute"]
 
 STEP = {"type": "object", "properties": {
@@ -78,7 +78,7 @@ TEMPLATE = {
     "steps": [{"say": "<...>", "tool": "<tool name>", "args": _args(path="<...>"), "output": ""}],
 }
 
-DREAM = """You write practice situations for a coding agent.
+DREAM = """You write practice situations for an AI agent.
 
 The agent learned this lesson:
 {lesson}
@@ -100,7 +100,7 @@ Then the lead-up:
 - files: the files that exist at the start, path relative to the project and full content, each under 40 lines
 - request: the user's first message, in their own words
 - steps: 0 to 3 steps the agent took before the moment.
-A step has say (one short sentence, or empty), tool (read, grep, glob, write, shell or execute; the agent's own name for one of these, such as bash for shell, works too), args (path for read, write, grep and glob; pattern for grep and glob; command for shell; code for execute; content for write, the whole new file; leave unused fields empty), and output (only for shell and execute: exactly what was printed; empty for the other tools, whose results are computed from the files). To change a file, use write.
+A step has say (one short sentence, or empty), tool (read, grep, glob, write, shell or execute; the agent's own name for one of these, such as bash for shell, works too; or one of the agent's other tools listed below), args (path for read, write, grep and glob; pattern for grep and glob; command for shell; code for execute; content for write, the whole new file; for the agent's other tools, json: all their arguments as one JSON object; leave unused fields empty), and output (for shell, execute and the agent's other tools: exactly what they returned; empty for read, write, grep and glob, whose results are computed from the files). To change a file, use write.
 The files and steps must lead to the moment. Never mention the lesson in the files, request or steps. Do not reuse the original's file names, function names, values or wording.
 
 {tools}
@@ -216,6 +216,12 @@ def tools_section(request_tools, tools):
     scene can use, or, for a client that sends none, that there are none."""
     if not request_tools:
         return NO_TOOLS
+    names = {str(t.get("function", {}).get("name", "")).lower() for t in request_tools}
+    if not names & FILE_TOOLS:
+        # A mail or calendar agent: its scenes called read and shell, which
+        # it lacks, and did not build (persona run: 19 of 21 scenes).
+        return ("The agent has no file or shell tools: every step calls one of these, its arguments"
+                " in args.json, its output what the tool returned:\n" + tool_lines(tools))
     return "The agent's tools (it also has others):\n" + tool_lines(tools)
 
 

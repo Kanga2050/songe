@@ -44,7 +44,7 @@ MATTERS_SCHEMA = {
     "required": ["why", "answer"],
 }
 
-MATTERS = """Here is a practice situation for a coding agent. It stops where the agent must choose its next action.
+MATTERS = """Here is a practice situation for an AI agent. It stops where the agent must choose its next action.
 
 {dream}
 

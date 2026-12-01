@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 # scenes in a row stop the run.
 RETRY_WAITS = (10, 30)
 FAILED_IN_A_ROW = 3
+TOOLS_SHOWN = 24  # tools a scene writer is shown, at most
 AT_ONCE = 8  # scenes of one plain-chat lesson answered at the same time
 
 
@@ -286,9 +287,9 @@ def project_name(scene):
 async def write_one(store, reader, signal, variant, request, items, lessons, workdir):
     # Stable across runs (str hash() is salted per process).
     topic = P.TOPICS[(int(signal["id"][:8], 16) + variant) % len(P.TOPICS)]
-    tools = [
-        t for t in request.get("tools") or [] if t.get("function", {}).get("name") in P.DREAM_TOOLS
-    ]
+    # Every tool the agent has: a mail agent's scenes call its mail tools
+    # (persona run: 19 of 21 scenes called read or shell, which it lacks).
+    tools = (request.get("tools") or [])[:TOOLS_SHOWN]
     prompt = P.DREAM.format(
         lesson=signal["lesson"],
         instance=timeline.clip(shorten_paths(signal.get("instance") or "", workdir), 600),
