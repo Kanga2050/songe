@@ -10,7 +10,6 @@ from songe.memory import Snapshot
 from songe.platform import Accel
 from songe.sleep import calibration_state, sizing
 
-
 GB = 10**9
 
 
