@@ -89,6 +89,7 @@ def test_default_calibration_compact_hf_template_and_partial_retry(
     config = Config(
         model=str(tmp_path / "base"), upstream="llamacpp", artifact_kind=kind
     )
+    response_budget = config.response_tokens
     config.save(tmp_path)
     attempts = 0
 
@@ -115,12 +116,12 @@ def test_default_calibration_compact_hf_template_and_partial_retry(
     with pytest.raises(RuntimeError, match="child failed"):
         calibrate.calibrate(config, tmp_path, (256,))
     assert Store(tmp_path).get("calibration")["rows"]
-    assert Config.load(tmp_path).response_tokens == 128
+    assert Config.load(tmp_path).response_tokens == response_budget
     rows = calibrate.calibrate(config, tmp_path, (256,))
-    assert rows[0]["sequence"] < 128
+    assert rows[0]["sequence"] < response_budget
     saved = Config.load(tmp_path)
-    assert saved.calibration_available and saved.response_tokens == 128
-    assert saved.max_sequence == saved.context_window and 128 in calls
+    assert saved.calibration_available and saved.response_tokens == response_budget
+    assert saved.max_sequence == saved.context_window and response_budget in calls
     saved.validate()
 
 
