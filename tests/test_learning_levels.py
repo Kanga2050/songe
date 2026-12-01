@@ -377,6 +377,31 @@ async def test_cancel_stops_a_pressed_dream_still_getting_ready(levels):
     assert store.get("paused") is False and store.get("requested_model") is None
 
 
+async def test_cancel_stops_a_deep_dream_waiting_for_memory(levels):
+    """Live (#333): a Deep Dream started after a long quiet period waited for
+    memory ("Deep Dream · when memory frees" on the page); Cancel answered
+    "No Dream to cancel" and only pause stopped it."""
+    import time
+
+    config, store, _ = levels
+    scheduler = ModelScheduler(config, store, SimpleNamespace())
+    scheduler.last_traffic = time.monotonic() - 2 * config.deep_quiet_seconds
+    scheduler.reason = (
+        "Waiting for memory: smallest calibrated work does not fit · 181.5 GB free"
+    )
+    assert scheduler.deep_quiet() >= config.deep_quiet_seconds
+    app = create_app(config, store, scheduler=scheduler)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://localhost"
+    ) as client:
+        response = await client.post(
+            "/api/control", json={"action": "cancel", "model": "other"}
+        )
+    assert response.json()["message"] == "Stopped · no Dream had started yet"
+    # Not started again at the next tick: only after a new long quiet period.
+    assert scheduler.deep_quiet() < config.deep_quiet_seconds
+
+
 async def test_a_manual_deep_dream_trains_with_auto_dream_off(levels):
     """Live run: with auto-dream off, Deep Dream said "nothing new to learn"
     though 110 practice scenes waited (the check ran before the request)."""
@@ -420,3 +445,26 @@ async def test_a_tick_that_waited_for_a_finished_child_finds_it_gone(levels):
     await scheduler.tick()
     assert finished == [child] and scheduler.process is None
 
+
+
+async def test_the_gpus_a_model_may_use_are_saved_per_model_and_reach_its_config(levels):
+    """The Deep Dream panel's GPU chooser: all by default, a list once
+    narrowed, per model, and every Dream's config carries it."""
+    config, store, _ = levels
+    assert "gpus" not in registry.model_config(config, store, "other").torch_options
+    registry.set_gpus(store, "other", ["GPU-b", "GPU-a", "GPU-b"])
+    assert registry.model_config(config, store, "other").torch_options["gpus"] == ["GPU-b", "GPU-a"]
+    registry.register(config, store, "third")
+    assert "gpus" not in registry.model_config(config, store, "third").torch_options  # per model
+    for wrong in ([], [""], "some", [3]):
+        with pytest.raises(ValueError):
+            registry.set_gpus(store, "other", wrong)
+    app = create_app(config, store, scheduler=SimpleNamespace(active_model=None))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://localhost"
+    ) as client:
+        ok = await client.post("/api/control", json={"action": "gpus", "model": "other", "gpus": "all"})
+        assert ok.json()["ok"] is True
+        bad = await client.post("/api/control", json={"action": "gpus", "model": "other", "gpus": []})
+        assert bad.status_code == 400
+    assert "gpus" not in registry.model_config(config, store, "other").torch_options
