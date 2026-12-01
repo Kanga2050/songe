@@ -396,14 +396,15 @@ function sourcesView(l, text) {
 // stays off for later Dreams) and its wording to edit.
 function deepLessonItem(model, l, pick) {
   if (editing === l.id) return lessonEditor(model, l);
-  const box = pick ? el('input', {type: 'checkbox', 'aria-label': l.label, checked: l.off ? null : ''}) : null;
+  // An imported lesson this model already follows is not trained: no box.
+  const box = pick && !l.already ? el('input', {type: 'checkbox', 'aria-label': l.label, checked: l.off ? null : ''}) : null;
   if (box) box.addEventListener('change', () => control('lesson_off', {model, id: l.id, off: !box.checked}));
   // The whole lesson, clamped to three lines (all of it in the editor), its
   // evidence a muted line under it; the checkbox and Edit at the sides.
-  return el('li', {class: `lesson-row${l.off ? ' off' : ''}`}, box,
+  return el('li', {class: `lesson-row${l.off || l.already ? ' off' : ''}${l.already ? ' already' : ''}`}, box,
     el('div', {class: 'lesson-main'},
       el('span', {class: 'lesson-text', title: l.text}, l.text),
-      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}`)),
+      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}${l.forgotten ? ` · ${W.lesson_forgotten}` : ''}${l.already ? ` · ${W.lesson_already}` : ''}`)),
     pick ? el('button', {type: 'button', class: 'outline-small lesson-edit-link', onclick: () => startEditing(l)}, W.lesson_edit) : null);
 }
 
@@ -444,6 +445,41 @@ async function setAutoStart(on) {
   if (!r.ok) say(fill(W.control_failed, {error: (await r.json().catch(() => ({}))).error || failed(r)}), true);
   refresh();
 }
+// Lessons the user turned off (not those left out for another reason).
+const offCount = d => d.lessons.filter(l => l.off).length;
+// This model's own lessons, then each imported model's under its name.
+function deepLessonGroups(id, lessons) {
+  const own = lessons.filter(l => !l.from), from = [...new Set(lessons.filter(l => l.from).map(l => l.from))];
+  return [own.map(l => deepLessonItem(id, l, deepPick)),
+    from.map(name => [el('li', {class: 'deep-group'}, fill(W.deep_from, {model: name})),
+      lessons.filter(l => l.from === name).map(l => deepLessonItem(id, l, true))])];
+}
+// Several GPUs: which ones this model's Deep Dreams may use (all by default),
+// and how many it trains on (as few as hold the model).
+function deepGpus(id, g, halt) {
+  if (!g || !g.cards || g.cards.length < 2) return null;
+  const chosen = g.chosen === 'all' ? g.cards.map(c => c.id) : g.chosen;
+  const pick = (card, on) => {
+    halt();
+    const next = g.cards.map(c => c.id).filter(x => x === card ? on : chosen.includes(x));
+    if (!next.length) { say(W.deep_gpus_keep_one, true); render(); return; }
+    control('gpus', {model: id, gpus: next.length === g.cards.length ? 'all' : next});
+  };
+  const n = chosen.length, used = g.uses.length;
+  return el('div', {class: 'deep-gpus'},
+    el('p', {class: 'deep-gpus-title'}, W.deep_gpus_title),
+    el('ul', {}, g.cards.map((c, i) => {
+      const box = el('input', {type: 'checkbox', checked: chosen.includes(c.id) ? '' : null});
+      box.addEventListener('change', e => { e.stopPropagation(); pick(c.id, box.checked); });
+      return el('li', {}, el('label', {}, box, ' ',
+        fill(W.deep_gpu, {n: i, name: c.name, free: c.free_gb ?? '?'})));
+    })),
+    el('p', {class: 'muted deep-gpus-use'}, !used ? W.deep_gpus_unknown
+      : g.fits === false ? fill(W.deep_gpus_4bit, {uses: plural(used, 'gpus')})
+      : n === 1 ? W.deep_gpus_only
+      : used === 1 ? fill(W.deep_gpus_one, {chosen: plural(n, 'gpus')})
+      : fill(W.deep_gpus_split, {uses: used, chosen: plural(n, 'gpus')})));
+}
 function deepPanelView(id, ml) {
   const d = ml?.deep_lessons || {lessons: [], on: 0, unread: 0};
   const halt = () => { if (countdown) { stopCountdown(); render(); } };
@@ -463,13 +499,24 @@ function deepPanelView(id, ml) {
     d.unread ? el('p', {class: 'deep-unread'}, fill(W.deep_unread, {conversations: plural(d.unread, 'conversations')}), ' · ',
       el('button', {type: 'button', class: 'text-action', onclick: e => { e.stopPropagation(); stopCountdown(); control('read', {model: id}); }}, W.deep_read_first),
       el('span', {class: 'muted'}, ` ${W.deep_or_without}`)) : null,
+    // Import Previous Lessons: only when the user's other models have
+    // lessons this one lacks. Imported, they list under their model, ticked,
+    // with the boxes shown so any can be unticked at once.
+    d.importable?.lessons ? el('div', {class: 'deep-import'},
+      el('p', {}, fill(W.deep_import_about, {lessons: plural(d.importable.lessons, 'lessons'),
+        models: d.importable.models.map(m => m.name).join(', ')})),
+      el('button', {type: 'button', class: 'deep-import-button',
+        onclick: e => { e.stopPropagation(); stopCountdown(); control('import_lessons', {model: id}); }}, W.deep_import),
+      el('button', {type: 'button', class: 'text-action deep-import-later',
+        onclick: e => { e.stopPropagation(); stopCountdown(); control('dismiss_import', {model: id}); }}, W.deep_import_later)) : null,
     d.lessons.length
-      ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, d.lessons.map(l => deepLessonItem(id, l, deepPick)))
+      ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, deepLessonGroups(id, d.lessons))
       : el('p', {class: 'empty'}, W.deep_none),
+    deepGpus(id, ml?.gpus, halt),
     start,
     el('div', {class: 'deep-foot'},
       el('button', {type: 'button', class: 'deep-edit', onclick: e => { e.stopPropagation(); stopCountdown(); deepPick = !deepPick; editing = null; render(); }},
-        deepPick ? W.deep_pick_done : fill(W.deep_pick, {off: d.lessons.length - d.on ? fill(W.deep_off_count, {n: d.lessons.length - d.on}) : ''})),
+        deepPick ? W.deep_pick_done : fill(W.deep_pick, {off: offCount(d) ? fill(W.deep_off_count, {n: offCount(d)}) : ''})),
       el('label', {class: 'deep-auto'}, auto, ` ${W.deep_auto_start}`)));
   if (focusPanel) { focusPanel = false; setTimeout(() => dialog.focus(), 0); }
   // A wide dialog over the page; a click on the backdrop closes it.
@@ -1111,7 +1158,7 @@ async function refresh() {
 }
 window.refresh = refresh;
 
-// ---- Learn with a cloud model (optional, off by default) ----
+// ---- Frontier distillation: Dreams learn with a cloud model (optional, off by default) ----
 // One row in the rail: a switch, Configure, and "What's sent?". Turning it
 // on: the disclaimer first, then setup if anything is missing, then the
 // service's probe; it is on only if the probe passes. The key is write-only:
@@ -1130,7 +1177,10 @@ async function cloudPatch(changes) {
   if (!r.ok) throw new Error(data.error || failed(r));
   return data;
 }
-function cloudConfigured(c) { return Boolean(c?.model && c?.key?.set && (c.provider !== 'custom' || c.base_url)); }
+function cloudConfigured(c) {
+  if (c?.kind === 'agent') return c.provider !== 'codex' || Boolean(c.codex_files_accepted);  // the user's own CLI login
+  return Boolean(c?.model && c?.key?.set && (c.provider !== 'custom' || c.base_url));
+}
 function renderCloud(c) {
   cloud = c || null;
   const C = W.cloud;
@@ -1152,7 +1202,10 @@ function renderCloud(c) {
     el('p', {class: 'cloud-links'},
       el('button', {type: 'button', class: 'text-action', onclick: () => cloudSetup(false)}, C.configure), ' · ',
       el('button', {type: 'button', class: 'text-action', onclick: () => cloudDisclaimer(false)}, C.whats_sent)),
-    c.enabled ? el('p', {class: 'cloud-line muted'}, fill(C.on_line, {model: c.model, spent, budget: money(c.budget_usd)})) : null,
+    c.enabled && c.limited ? el('p', {class: 'cloud-line bad'}, c.limited) : null,
+    c.enabled && !c.limited ? el('p', {class: 'cloud-line muted'}, c.kind === 'agent'
+      ? fill(C.on_line_agent, {provider: c.provider_label, used: tonight.calls_counted || 0, budget: c.budget_calls})
+      : fill(C.on_line, {model: c.model, spent, budget: money(c.budget_usd)})) : null,
     !c.enabled && c.off_reason ? el('p', {class: 'cloud-line bad'}, c.off_reason) : null].filter(Boolean));
 }
 async function cloudOff() {
@@ -1204,8 +1257,22 @@ async function cloudSetup(enabling, details = null) {
   try { details = details || await cloudDetails(); } catch (e) { say(fill(W.control_failed, {error: e.message}), true); return; }
   const s = details.settings;
   const field = (label, control, hidden = false) => { const f = el('label', {class: 'cloud-field'}, el('span', {class: 'label'}, label), control); f.hidden = hidden; return f; };
-  const provider = el('select', {}, el('option', {value: 'openrouter'}, C.provider_openrouter), el('option', {value: 'custom'}, C.provider_custom));
+  // Agent CLIs found on this machine run with the user's own login (no key).
+  const agents = (details.agents || []).filter(a => a.found || a.id === s.provider);
+  const isAgent = () => agents.some(a => a.id === provider.value);
+  const provider = el('select', {}, el('option', {value: 'openrouter'}, C.provider_openrouter), el('option', {value: 'custom'}, C.provider_custom),
+    agents.map(a => el('option', {value: a.id}, fill(a.id === 'codex' ? C.provider_agent_files : C.provider_agent, {name: a.label}))));
   provider.value = s.provider || 'openrouter';
+  const codexOk = el('input', {type: 'checkbox'});
+  codexOk.checked = Boolean(s.codex_files_accepted);
+  const agentLines = el('ul', {class: 'cloud-disclaimer'});
+  const codexBox = el('label', {class: 'cloud-warning'}, codexOk, ' ', el('span', {}, details.codex_warning || ''));
+  const acceptNote = el('p', {class: 'muted'});
+  const agentNote = el('div', {class: 'cloud-note'}, agentLines, acceptNote, codexBox);
+  // An agent's lines are accepted here (Test or Save) when they were not yet
+  // for it; the rest of the disclaimer must already be accepted, or this is turning on.
+  const needsAccept = () => isAgent() && (enabling || s.disclaimer_seen)
+    && (provider.value !== s.provider || !s.disclaimer_accepted);
   const baseUrl = el('input', {type: 'url', placeholder: 'https://…/v1', value: s.base_url || ''});
   const known = details.models.map(m => m.id);
   const pick = el('select', {}, details.models.map(m => el('option', {value: m.id}, m.label)), el('option', {value: ''}, C.model_other));
@@ -1216,14 +1283,44 @@ async function cloudSetup(enabling, details = null) {
     el('button', {type: 'button', class: 'text-action', onclick: () => { keyNow.hidden = true; key.hidden = false; key.focus(); }}, C.replace)) : null;
   key.hidden = Boolean(s.key.set);
   const budget = el('input', {type: 'number', min: '0.1', step: '0.5', value: String(s.budget_usd ?? 1)});
+  const budgetCalls = el('input', {type: 'number', min: '1', step: '10', value: String(s.budget_calls ?? 200)});
   const resultLine = el('p', {class: 'cloud-result', role: 'status'}, s.last_test?.message ? `${s.last_test.ok ? '✓' : '✗'} ${s.last_test.message}` : '');
   const custom = field(C.base_url, baseUrl, provider.value !== 'custom');
   const typedField = field(C.model, typed, provider.value === 'openrouter' && pick.value !== '');
   const pickField = field(C.model, pick, provider.value !== 'openrouter');
-  const sync = () => { custom.hidden = provider.value !== 'custom'; pickField.hidden = provider.value !== 'openrouter'; typedField.hidden = provider.value === 'openrouter' && pick.value !== ''; };
+  const keyField = el('div', {class: 'cloud-field'}, el('span', {class: 'label'}, C.key), keyNow, key);
+  const budgetField = field(C.budget, budget), callsField = field(C.budget_calls, budgetCalls);
+  let shown = provider.value;
+  const sync = () => {
+    const agent = isAgent(), chosen = agents.find(a => a.id === provider.value);
+    if (provider.value !== shown) {
+      // Another provider: the saved model and calls belong to the saved one
+      // (an OpenRouter id given to claude --model fails).
+      const saved = provider.value === s.provider;
+      if (agent || s.kind === 'agent') typed.value = saved ? (s.model || '') : '';
+      if (agent) budgetCalls.value = String(saved ? s.budget_calls : (chosen?.calls ?? 200));
+      shown = provider.value;
+      resultLine.textContent = saved && s.last_test?.message ? `${s.last_test.ok ? '✓' : '✗'} ${s.last_test.message}` : '';  // the last test was of another provider
+    }
+    acceptNote.textContent = needsAccept() ? fill(C.agent_accept, {name: chosen?.label || ''}) : '';
+    acceptNote.hidden = !acceptNote.textContent;
+    custom.hidden = provider.value !== 'custom'; pickField.hidden = provider.value !== 'openrouter';
+    typedField.hidden = provider.value === 'openrouter' && pick.value !== '';
+    typed.placeholder = agent ? C.model_agent_default : 'provider/model-id';
+    keyField.hidden = agent; budgetField.hidden = agent; callsField.hidden = !agent; agentNote.hidden = !agent;
+    agentLines.replaceChildren(...(chosen?.lines || []).map(line => el('li', {}, line)));
+    codexBox.hidden = provider.value !== 'codex';
+  };
   provider.addEventListener('change', sync);
+  sync();
   pick.addEventListener('change', sync);
   const changes = () => {
+    if (isAgent()) {
+      const out = {provider: provider.value, model: typed.value.trim(), budget_calls: Math.round(Number(budgetCalls.value))};
+      if (provider.value === 'codex') out.accept_codex_file_access = codexOk.checked;
+      if (needsAccept()) out.accept_disclaimer = details.disclaimer.version;
+      return out;
+    }
     const out = {provider: provider.value, model: (provider.value === 'openrouter' && pick.value) || typed.value.trim(), budget_usd: Number(budget.value)};
     if (provider.value === 'custom') out.base_url = baseUrl.value.trim();
     if (!key.hidden && key.value.trim()) out.api_key = key.value.trim();
@@ -1256,21 +1353,20 @@ async function cloudSetup(enabling, details = null) {
   const calls = details.calls || [];
   const dialog = modal(
     el('h2', {class: 'cloud-title'}, C.setup_title),
-    field(C.provider, provider), custom, pickField, typedField,
-    el('div', {class: 'cloud-field'}, el('span', {class: 'label'}, C.key), keyNow, key),
-    field(C.budget, budget),
-    s.cost_basis === 'list' || s.cost_basis === 'estimate'
+    field(C.provider, provider), agentNote, custom, pickField, typedField,
+    keyField, budgetField, callsField,
+    s.kind !== 'agent' && (s.cost_basis === 'list' || s.cost_basis === 'estimate')
       ? el('p', {class: 'muted cloud-note'}, s.cost_basis === 'list' ? C.budget_list : C.budget_estimate) : null,
     resultLine,
     el('div', {class: 'cloud-actions'},
       el('button', {type: 'button', class: 'text-action', onclick: () => dialog.close()}, C.cancel), test, primary),
     el('section', {class: 'cloud-calls'},
       el('p', {class: 'label'}, night ? fill(C.calls_title, {night: night.night}) : C.calls_none),
-      night ? el('p', {class: 'muted'}, fill(C.calls_total, {calls: night.calls, spent: !night.cost_known ? C.cost_unknown
+      night ? el('p', {class: 'muted'}, fill(C.calls_total, {calls: night.calls, spent: s.kind === 'agent' ? plural(night.tokens || 0, 'tokens') : !night.cost_known ? C.cost_unknown
         : night.estimated ? fill(C.cost_estimated, {spent: money(night.usd)}) : money(night.usd)})) : null,
       calls.length ? el('ul', {}, calls.map(call => el('li', {},
         el('span', {}, `${new Date(call.at * 1000).toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'})} · ${call.purpose} · ${call.model}`),
-        el('span', {class: 'muted'}, ` · ${plural(call.sent_chars, 'chars')} · ${call.sent ? (['list', 'estimate'].includes(call.cost_source) ? '≈ ' : '') + money(call.cost_usd) : C.not_sent}${call.ok ? '' : ` · ${call.error || C.failed}`}`),
+        el('span', {class: 'muted'}, ` · ${plural(call.sent_chars, 'chars')} · ${!call.sent ? C.not_sent : call.cost_source === 'subscription' ? (!call.ok ? C.failed : plural((call.prompt_tokens || 0) + (call.completion_tokens || 0), 'tokens')) : (['list', 'estimate'].includes(call.cost_source) ? '≈ ' : '') + money(call.cost_usd)}${call.ok ? '' : call.cost_source === 'subscription' ? ` · ${call.error || ''}` : ` · ${call.error || C.failed}`}`),
         call.preview ? el('span', {class: 'cloud-preview'}, call.preview) : null))) : null));
 }
 

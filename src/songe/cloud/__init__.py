@@ -1,4 +1,5 @@
-"""Learn with a cloud model: optional, off by default.
+"""Frontier distillation: the nightly Dream learns with a cloud model.
+Optional, off by default.
 
 When the user turns it on, the nightly Dream (and only the Dream) may ask a
 cloud model they chose. The agent's own traffic never comes here: the proxy
@@ -19,6 +20,12 @@ Rules kept here, for every caller:
   reason belongs in the Dream's record (a Dream never silently vanishes).
 
 Settings live in Songe's store (key "cloud"), never the key itself.
+
+Providers are an API (OpenRouter, any OpenAI-compatible endpoint: a key, a
+dollar budget) or the user's own logged-in coding-agent CLI (Claude Code,
+Codex; agents.py: no key, a budget in calls per night, and a plan's usage
+limit stops the asking for the rest of the night). Codex reads files while
+it answers, so it needs its own acceptance.
 """
 
 from __future__ import annotations
@@ -29,7 +36,7 @@ import time
 from dataclasses import asdict, dataclass, field, fields, replace
 from urllib.parse import urlparse
 
-from . import catalog, keys, ledger
+from . import agents, catalog, keys, ledger
 from .client import CloudError, Reply
 from .redact import redact, redact_value
 
@@ -37,6 +44,7 @@ STATE_KEY = "cloud"
 PROBE_TOKENS = 1024  # room for a reasoning model to think before its verdict
 CHARS_PER_TOKEN = 3  # rough and on the high side, for estimates before sending
 MAX_BUDGET = 1000.0
+MAX_CALLS = 10000
 
 __all__ = [
     "Availability",
@@ -77,6 +85,17 @@ class CloudSettings:
     last_test: dict = field(default_factory=dict)  # {ok, message, at}
     off_reason: str = ""  # why Songe turned it off by itself
     enabled_at: float = 0.0
+    budget_calls: int = 200  # per night, agent CLI providers
+    disclaimer_for: str = ""  # the agent provider whose disclaimer lines were accepted
+    codex_files_accepted_at: float = 0.0  # CODEX_FILE_ACCESS, accepted on its own
+    agent_path: str = ""  # where the agent CLI was found when set up (a service's PATH has none)
+    # {night, provider, reason}: stopped for the rest of that night (the
+    # plan's usage limit, the CLI missing, two timeouts in a row).
+    limited: dict = field(default_factory=dict)
+
+    @property
+    def agent(self):
+        return agents.is_agent(self.provider)
 
     @property
     def url(self):
@@ -90,7 +109,7 @@ class CloudSettings:
         if not isinstance(self.enabled, bool):
             raise ValueError("enabled: true | false")
         if self.provider not in catalog.PROVIDERS:
-            raise ValueError("provider: openrouter | custom")
+            raise ValueError("provider: " + " | ".join(catalog.PROVIDERS))
         if self.provider == "custom" and self.base_url:
             url = urlparse(self.base_url)
             local = url.hostname in {"localhost", "127.0.0.1", "::1"}
@@ -108,6 +127,9 @@ class CloudSettings:
             or not 0 < budget <= MAX_BUDGET
         ):
             raise ValueError(f"Nightly budget: more than $0 and at most ${MAX_BUDGET:g}")
+        calls = self.budget_calls
+        if isinstance(calls, bool) or not isinstance(calls, int) or not 0 < calls <= MAX_CALLS:
+            raise ValueError(f"Calls per night: a whole number from 1 to {MAX_CALLS}")
 
 
 def load(store) -> CloudSettings:
@@ -125,9 +147,38 @@ def save(store, settings: CloudSettings) -> None:
 
 
 def accepted(settings: CloudSettings) -> bool:
+    """The disclaimer accepted: its current version, and for an agent CLI
+    the lines about that agent's own login and plan."""
     from ..wording import CLOUD_DISCLAIMER_VERSION
 
-    return settings.disclaimer_version >= CLOUD_DISCLAIMER_VERSION
+    if settings.disclaimer_version < CLOUD_DISCLAIMER_VERSION:
+        return False
+    return not settings.agent or settings.disclaimer_for == settings.provider
+
+
+def codex_ok(settings: CloudSettings) -> bool:
+    """Codex's file access accepted on its own (or not Codex)."""
+    return settings.provider != "codex" or settings.codex_files_accepted_at > 0
+
+
+def calls_left(store, settings=None) -> int:
+    """Calls an agent CLI provider may still make tonight (the probe's not counted)."""
+    settings = settings or load(store)
+    return settings.budget_calls - ledger.counted(store)
+
+
+def limited_tonight(settings: CloudSettings) -> str:
+    """Why this agent CLI is stopped for the rest of tonight, or ''."""
+    limit = settings.limited or {}
+    if limit.get("night") != ledger.night_key() or limit.get("provider", settings.provider) != settings.provider:
+        return ""
+    return limit.get("reason", "")
+
+
+def _stop_tonight(store, reason):
+    current = load(store)
+    current.limited = {"night": ledger.night_key(), "provider": current.provider, "reason": reason}
+    save(store, current)
 
 
 @dataclass
@@ -149,14 +200,24 @@ def available(store) -> Availability:
     """Whether a Dream may call the cloud model now, and if not, why."""
     settings = load(store)
     if not settings.enabled:
-        return Availability(False, settings.off_reason or "cloud learning is off")
+        return Availability(False, settings.off_reason or "Frontier distillation is off")
     if not accepted(settings):
         return Availability(False, "the description of what is sent changed · accept it again")
+    if settings.agent:
+        # The agent's own login and plan: no key, calls per night.
+        if not codex_ok(settings):
+            return Availability(False, "Codex reads files while it answers · accept that first")
+        stopped = limited_tonight(settings)
+        if stopped:
+            return Availability(False, stopped)
+        if calls_left(store, settings) <= 0:
+            return Availability(False, f"tonight's {settings.budget_calls} calls are used up")
+        return Availability(True)
     if not settings.model:
         return Availability(False, "no cloud model chosen")
     key, _ = keys.load(store.root)
     if not key:
-        reason = "the API key is missing · set it again with songe cloud on"
+        reason = "the API key is missing · set it again with songe distill on"
         _turn_off(store, reason)
         return Availability(False, reason)
     left = remaining(store, settings)
@@ -225,6 +286,8 @@ def _send(store, settings, key, messages, *, purpose, max_tokens, temperature, d
         "sent_chars": sent_chars,
         "preview": _preview(safe),
     }
+    if settings.agent:
+        return _send_agent(store, settings, safe, row, check_budget=check_budget)
     if check_budget:
         left = remaining(store, settings)
         cost = estimate(settings, sent_chars, max_tokens)
@@ -269,6 +332,31 @@ def _send(store, settings, key, messages, *, purpose, max_tokens, temperature, d
     return reply
 
 
+def _send_agent(store, settings, safe, row, *, check_budget):
+    if check_budget and calls_left(store, settings) <= 0:
+        reason = f"tonight's {settings.budget_calls} calls are used up"
+        ledger.record(store, **row, sent=0, ok=0, error=f"not sent: {reason}")
+        raise Unavailable(reason)
+    try:
+        reply = agents.chat(settings.provider, settings.model, safe, path=settings.agent_path)
+    except CloudError as exc:
+        # Not installed or could not start: nothing was sent, nothing counted.
+        ledger.record(store, **row, sent=int(exc.sent), ok=0, error=exc.reason, cost_usd=0.0,
+                      cost_source="subscription")
+        raise
+    ledger.record(
+        store,
+        **(row | {"model": settings.model or reply.model}),
+        sent=1,
+        ok=1,
+        prompt_tokens=reply.prompt_tokens,
+        completion_tokens=reply.completion_tokens,
+        cost_usd=0.0,
+        cost_source="subscription",
+    )
+    return reply
+
+
 def _client():
     from . import client
 
@@ -289,8 +377,18 @@ def complete(store, messages, *, purpose, max_tokens=1024, temperature=0.0, drea
         return _send(store, settings, key, messages, purpose=purpose, max_tokens=max_tokens,
                      temperature=temperature, dream=dream)
     except CloudError as exc:
-        if exc.auth:
-            _turn_off(store, f"{exc.reason} · cloud learning turned off · songe cloud on to fix")
+        if exc.limit:
+            # The plan's limit: no more asking tonight; tomorrow night it runs again.
+            _stop_tonight(store, exc.reason)
+        elif settings.agent and not exc.sent:
+            # Gone since it was set up (uninstalled, moved): not something a
+            # new night fixes.
+            _turn_off(store, f"{exc.reason} · Frontier distillation turned off · songe distill on to fix")
+        elif settings.agent and exc.timeout and ledger.timed_out_twice(store, settings.provider_label):
+            # 180 s each: a Dream must not wait on it call after call.
+            _stop_tonight(store, f"{settings.provider_label} timed out twice · stopped for tonight")
+        elif exc.auth:
+            _turn_off(store, f"{exc.reason} · Frontier distillation turned off · songe distill on to fix")
         raise Unavailable(exc.reason) from exc
 
 
@@ -314,15 +412,17 @@ class ProbeResult:
     pricing: dict = field(default_factory=dict)
     cost_usd: float | None = None
     auth: bool = False
+    path: str = ""  # an agent CLI: where it was found
 
 
 def probe(store, settings: CloudSettings, key: str) -> ProbeResult:
     """One real test of this provider, model and key: the key works, the
     model exists, and it answers a judge question (the gate's own prompt,
     sleep/judged.py) as a readable yes/no, right on two clear cases."""
-    from ..sleep.judged import DOES, verdict
     from ..wording import context_size
 
+    if settings.agent:
+        return _probe_agent(store, settings)
     if not key:
         return ProbeResult(False, "no API key")
     if not settings.model:
@@ -336,19 +436,12 @@ def probe(store, settings: CloudSettings, key: str) -> ProbeResult:
         return ProbeResult(False, f"{settings.provider_label} has no model {settings.model}")
     if info:
         settings = replace(settings, pricing=info["pricing"] or settings.pricing)
-    answers, cost = [], 0.0
-    for answer in (PROBE_FOLLOWS, PROBE_IGNORES):
-        prompt = DOES.format(request=PROBE_REQUEST, guide=PROBE_GUIDE, answer=answer)
-        try:
-            reply = _send(
-                store, settings, key, [{"role": "user", "content": prompt}],
-                purpose="test", max_tokens=PROBE_TOKENS, temperature=0.0, dream=None,
-                check_budget=False,
-            )
-        except CloudError as exc:
-            return ProbeResult(False, exc.reason, auth=exc.auth)
+    answers, replies, failed = _probe_answers(store, settings, key)
+    if failed is not None:
+        return ProbeResult(False, failed.reason, auth=failed.auth)
+    cost = 0.0
+    for reply in replies:
         cost = None if cost is None or reply.cost_usd is None else cost + reply.cost_usd
-        answers.append(verdict(reply.text))
     context = (info or {}).get("context_window", 0)
     pricing = settings.pricing
     if None in answers:
@@ -366,9 +459,59 @@ def probe(store, settings: CloudSettings, key: str) -> ProbeResult:
     return ProbeResult(True, " · ".join(w for w in words if w), context, pricing, cost)
 
 
+def _probe_answers(store, settings, key):
+    """The two judge questions: (verdicts, replies, None), or (None, None,
+    the CloudError)."""
+    from ..sleep.judged import DOES, verdict
+
+    answers, replies = [], []
+    for answer in (PROBE_FOLLOWS, PROBE_IGNORES):
+        prompt = DOES.format(request=PROBE_REQUEST, guide=PROBE_GUIDE, answer=answer)
+        try:
+            reply = _send(
+                store, settings, key, [{"role": "user", "content": prompt}],
+                purpose="test", max_tokens=PROBE_TOKENS, temperature=0.0, dream=None,
+                check_budget=False,
+            )
+        except CloudError as exc:
+            return None, None, exc
+        replies.append(reply)
+        answers.append(verdict(reply.text))
+    return answers, replies, None
+
+
+def _probe_agent(store, settings):
+    """The agent CLI is installed, logged in, and answers the two judge
+    questions right."""
+    name = agents.label(settings.provider)
+    # Nothing is run before what it means was accepted for this provider.
+    if not accepted(settings):
+        return ProbeResult(False, f"accept what is sent with {name} first · songe distill on, or Configure")
+    if not codex_ok(settings):
+        return ProbeResult(False, "Codex can read files on this machine · accept that first")
+    info = agents.detect(settings.provider, fresh=True, remembered=settings.agent_path)
+    if not info["found"]:
+        command = catalog.AGENTS[settings.provider]["command"]
+        if info["path"]:  # there, but `--version` did not run
+            return ProbeResult(False, f"{name} at {info['path']} did not run: {info.get('error') or 'no answer'}")
+        return ProbeResult(False, f"{name} is not installed · no `{command}` found")
+    settings = replace(settings, agent_path=info["path"])
+    answers, _, failed = _probe_answers(store, settings, None)
+    if failed is not None:
+        return ProbeResult(False, failed.reason, auth=failed.auth)
+    if None in answers:
+        return ProbeResult(False, "replies couldn't be read as a verdict")
+    if answers != [True, False]:
+        return ProbeResult(False, "answered a clear test case wrongly · it may not judge reliably")
+    version = info["version"].split(" (")[0]
+    return ProbeResult(True, f"works · {version or name} · your login · {settings.budget_calls} calls a night",
+                       path=info["path"])
+
+
 # ---- changing settings (CLI and dashboard) ----
 
-EDITABLE = {"enabled", "provider", "base_url", "model", "budget_usd", "api_key", "accept_disclaimer"}
+EDITABLE = {"enabled", "provider", "base_url", "model", "budget_usd", "budget_calls", "api_key",
+            "accept_disclaimer", "accept_codex_file_access"}
 CONNECTION = ("provider", "base_url", "model")
 
 
@@ -388,7 +531,7 @@ def update(store, changes: dict) -> tuple[CloudSettings, ProbeResult | None]:
             raise ValueError("accept_disclaimer: the current disclaimer version")
         candidate.disclaimer_version = CLOUD_DISCLAIMER_VERSION
         candidate.disclaimer_accepted_at = time.time()
-    for name in ("enabled", "provider", "base_url", "model", "budget_usd"):
+    for name in ("enabled", "provider", "base_url", "model", "budget_usd", "budget_calls"):
         if name in changes:
             value = changes[name]
             if name in {"provider", "base_url", "model"}:
@@ -398,8 +541,22 @@ def update(store, changes: dict) -> tuple[CloudSettings, ProbeResult | None]:
                 if name == "base_url":
                     value = value.rstrip("/")
             setattr(candidate, name, value)
-    if candidate.provider == "openrouter":
+    if candidate.provider == "openrouter" or candidate.agent:
         candidate.base_url = ""
+    if candidate.provider != current.provider:
+        # A new provider: its own nightly calls by default, and another
+        # provider's stop for the night does not apply.
+        candidate.limited, candidate.agent_path = {}, ""
+        if candidate.agent and "budget_calls" not in changes:
+            candidate.budget_calls = catalog.AGENTS[candidate.provider]["calls"]
+    if "accept_disclaimer" in changes:
+        # Accepted as shown for this provider (an agent's lines on its login and plan).
+        candidate.disclaimer_for = candidate.provider if candidate.agent else ""
+    if "accept_codex_file_access" in changes:
+        accept = changes["accept_codex_file_access"]
+        if not isinstance(accept, bool):
+            raise ValueError("accept_codex_file_access: true | false")
+        candidate.codex_files_accepted_at = time.time() if accept else 0.0
     candidate.validate()
     new_key = changes.get("api_key")
     if new_key is not None:
@@ -413,7 +570,11 @@ def update(store, changes: dict) -> tuple[CloudSettings, ProbeResult | None]:
     if candidate.enabled and (not current.enabled or connection_changed):
         if not accepted(candidate):
             raise ValueError("Accept the description of what is sent before turning this on")
-        key = new_key or keys.load(store.root)[0]
+        if not codex_ok(candidate):
+            from ..wording import CODEX_FILE_ACCESS
+
+            raise ValueError("Accept that Codex can read files first · " + CODEX_FILE_ACCESS)
+        key = None if candidate.agent else (new_key or keys.load(store.root)[0])
         result = probe(store, candidate, key)
         candidate.last_test = {"ok": result.ok, "message": result.message, "at": time.time()}
         if not result.ok:
@@ -422,6 +583,7 @@ def update(store, changes: dict) -> tuple[CloudSettings, ProbeResult | None]:
             raise ValueError(f"Not turned on · {result.message}")
         candidate.context_window = result.context_window
         candidate.pricing = result.pricing
+        candidate.agent_path = result.path
         candidate.off_reason = ""
         if not current.enabled:
             candidate.enabled_at = time.time()
@@ -448,9 +610,10 @@ def test(store) -> ProbeResult:
     if result.ok:
         current.context_window = result.context_window
         current.pricing = result.pricing or current.pricing
+        current.agent_path = result.path or current.agent_path
     elif result.auth and current.enabled:
         current.enabled = False
-        current.off_reason = f"{result.message} · cloud learning turned off"
+        current.off_reason = f"{result.message} · Frontier distillation turned off"
     save(store, current)
     return result
 
@@ -462,6 +625,12 @@ def forget_key(store) -> None:
     if current.enabled:
         current.enabled, current.off_reason = False, "the API key was removed"
     save(store, current)
+
+
+def _disclaimer_version():
+    from ..wording import CLOUD_DISCLAIMER_VERSION
+
+    return CLOUD_DISCLAIMER_VERSION
 
 
 def summary(store) -> dict:
@@ -478,12 +647,20 @@ def summary(store) -> dict:
         "base_url": settings.base_url,
         "model": settings.model,
         "budget_usd": settings.budget_usd,
+        # An agent CLI (the user's own login): calls per night, no key.
+        "kind": "agent" if settings.agent else "api",
+        "budget_calls": settings.budget_calls,
+        "calls_left": calls_left(store, settings) if settings.agent else None,
+        "limited": limited_tonight(settings),
+        "codex_files_accepted": settings.codex_files_accepted_at > 0,
         "key": {
             "set": bool(env or settings.key_tail),
             "tail": keys.masked(env) if env else settings.key_tail,
             "source": "environment" if env else settings.key_store,
         },
         "disclaimer_accepted": accepted(settings),
+        # The disclaimer's current version accepted, whatever the provider.
+        "disclaimer_seen": settings.disclaimer_version >= _disclaimer_version(),
         "context_window": settings.context_window,
         "cost_known": bool(settings.pricing) or settings.provider == "openrouter",
         # What the budget counts when the provider reports no cost.
@@ -496,10 +673,13 @@ def summary(store) -> dict:
 
 
 def details(store) -> dict:
-    """The setup panel: summary, disclaimer, suggested models, tonight's calls."""
+    """The setup panel: summary, disclaimer, suggested models, tonight's
+    calls, and the agent CLIs found on this machine."""
     from ..wording import (
         CLOUD_DISCLAIMER_TITLE,
         CLOUD_DISCLAIMER_VERSION,
+        CODEX_FILE_ACCESS,
+        agent_disclaimer,
         cloud_disclaimer,
     )
 
@@ -513,10 +693,18 @@ def details(store) -> dict:
         "disclaimer": {
             "version": CLOUD_DISCLAIMER_VERSION,
             "title": CLOUD_DISCLAIMER_TITLE,
-            "lines": cloud_disclaimer(catalog.TERMS.get(settings.provider, "")),
+            "lines": cloud_disclaimer(catalog.TERMS.get(settings.provider, ""), settings.provider),
             "terms_url": catalog.TERMS.get(settings.provider, ""),
         },
         "models": [{"id": i, "label": label} for i, label in catalog.CURATED],
+        "agents": [
+            {"id": p, "label": agents.label(p), "calls": catalog.AGENTS[p]["calls"],
+             **agents.detect(p, remembered=settings.agent_path if p == settings.provider else ""),
+             # The lines this agent adds to the disclaimer, shown when it is picked.
+             "lines": agent_disclaimer(p)}
+            for p in catalog.AGENT_PROVIDERS
+        ],
+        "codex_warning": CODEX_FILE_ACCESS,
         "recommended": catalog.RECOMMENDED,
     }
 

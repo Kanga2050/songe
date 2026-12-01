@@ -1,4 +1,4 @@
-"""Learn with a cloud model: settings, key storage, redaction, budget, log,
+"""Frontier distillation: settings, key storage, redaction, budget, log,
 probe, API, CLI. No test reaches a real provider or keychain (conftest)."""
 
 import json
@@ -164,6 +164,10 @@ def test_ordinary_code_is_left_alone(text):
     ('git config user.email "frank@example.com"', "frank@example.com", "[EMAIL]"),
     ("call +1 415-555-0132 tomorrow", "415-555-0132", "[PHONE]"),
     ("office: (020) 7946 0958", "7946 0958", "[PHONE]"),
+    ("please call 0116 555 0192 at least 24 hours in advance", "0116 555 0192", "[PHONE]"),
+    ("Action Fraud: 0300 123 2040.", "123 2040", "[PHONE]"),
+    ("mobile 07700 900123", "900123", "[PHONE]"),
+    ("Paris: 01 23 45 67 89", "45 67 89", "[PHONE]"),
     ("ssh deploy@10.0.12.7 -p 22", "10.0.12.7", "[IP]"),
     ("server at 203.0.113.42:8080", "203.0.113.42", "[IP]"),
 ])
@@ -180,6 +184,9 @@ def test_contact_details_and_addresses_are_redacted(text, gone, mark):
     "commit 1a2b3c4 fixed 3 tests in 12.5 s",
     "board:\n2048 1024 512 256\n4 8 16 32",
     "sizes 1024 2048 4096 8192 tokens",
+    "invoice 0019284731, order 204-5512731-0091",
+    "dates 05.11.2026 and 01-12-2026, bits 0110 1001 1100 0011",
+    "port 0 8080 and 0 1 2 3 4 5",
 ])
 def test_ordinary_numbers_and_decorators_stay(text):
     assert redact(text) == text
@@ -274,7 +281,7 @@ def test_no_environment_variable_turns_it_on(store, monkeypatch, provider):
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     assert cloud.load(store).enabled is False
     state = cloud.available(store)
-    assert not state and state.reason == "cloud learning is off"
+    assert not state and state.reason == "Frontier distillation is off"
     with pytest.raises(cloud.Unavailable):
         cloud.complete(store, [{"role": "user", "content": "hi"}], purpose="note")
     assert provider.requests == []
@@ -682,9 +689,9 @@ def test_cli_on_for_scripts(installed, provider, monkeypatch, capsys):
     from songe.log import Store
 
     monkeypatch.setenv("SONGE_CLOUD_API_KEY", KEY)
-    assert cli("cloud", "on", "--accept-disclaimer", "--budget", "2") == 0
+    assert cli("distill", "on", "--accept-disclaimer", "--budget", "2") == 0
     out = capsys.readouterr().out
-    assert "Cloud learning on · anthropic/claude-sonnet-5.5 via OpenRouter · works" in out
+    assert "Frontier distillation on · anthropic/claude-sonnet-5.5 via OpenRouter · works" in out
     assert "home folder" in out  # the disclaimer was shown
     store = Store(installed)
     assert cloud.load(store).enabled and cloud.load(store).budget_usd == 2
@@ -696,9 +703,9 @@ def test_cli_on_for_scripts(installed, provider, monkeypatch, capsys):
 def test_cli_on_without_acceptance_or_key_changes_nothing(installed, provider, monkeypatch, capsys):
     from songe.log import Store
 
-    assert cli("cloud", "on") == 1
+    assert cli("distill", "on") == 1
     assert "--accept-disclaimer" in capsys.readouterr().err
-    assert cli("cloud", "on", "--accept-disclaimer") == 1
+    assert cli("distill", "on", "--accept-disclaimer") == 1
     assert "SONGE_CLOUD_API_KEY" in capsys.readouterr().err
     assert cloud.load(Store(installed)).enabled is False
     assert provider.requests == []
@@ -709,7 +716,7 @@ def test_cli_on_failing_probe(installed, monkeypatch, capsys):
 
     monkeypatch.setattr(client, "TRANSPORT", httpx.MockTransport(Provider(verdicts=("no",))))
     monkeypatch.setenv("SONGE_CLOUD_API_KEY", KEY)
-    assert cli("cloud", "on", "--accept-disclaimer") == 1
+    assert cli("distill", "on", "--accept-disclaimer") == 1
     assert "answered a clear test case wrongly" in capsys.readouterr().err
     assert cloud.load(Store(installed)).enabled is False
 
@@ -720,11 +727,12 @@ def test_cli_interactive_on(installed, provider, monkeypatch, capsys):
 
     from songe.log import Store
 
-    answers = iter(["y", "1", "2", "3"])  # accept, OpenRouter, model 2, $3
+    # OpenRouter, then accept what is sent to it, model 2, $3.
+    answers = iter(["1", "y", "2", "3"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": KEY)
-    assert cli("cloud", "on") == 0
+    assert cli("distill", "on") == 0
     settings = cloud.load(Store(installed))
     assert settings.enabled and settings.model == "anthropic/claude-opus-5.5"
     assert settings.budget_usd == 3.0
@@ -734,15 +742,15 @@ def test_cli_off_status_and_test(installed, provider, monkeypatch, capsys):
     from songe.log import Store
 
     monkeypatch.setenv("SONGE_CLOUD_API_KEY", KEY)
-    cli("cloud", "on", "--accept-disclaimer")
+    cli("distill", "on", "--accept-disclaimer")
     capsys.readouterr()
-    assert cli("cloud", "status") == 0
+    assert cli("distill", "status") == 0
     out = capsys.readouterr().out
     assert "on" in out and "…cdef" in out and KEY not in out and "test" in out
-    assert cli("cloud", "test") == 0
+    assert cli("distill", "test") == 0
     assert "works" in capsys.readouterr().out
-    assert cli("cloud", "off", "--forget-key") == 0
-    assert "Cloud learning off" in capsys.readouterr().out
+    assert cli("distill", "off", "--forget-key") == 0
+    assert "Frontier distillation off" in capsys.readouterr().out
     assert cloud.load(Store(installed)).enabled is False
     monkeypatch.delenv("SONGE_CLOUD_API_KEY")
     assert keys.load(installed) == ("", "")
@@ -751,15 +759,15 @@ def test_cli_off_status_and_test(installed, provider, monkeypatch, capsys):
 def test_songe_status_shows_cloud_learning_when_on(installed, provider, monkeypatch, capsys):
     monkeypatch.setattr(httpx.Client, "get", lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("stopped")))
     monkeypatch.setenv("SONGE_CLOUD_API_KEY", KEY)
-    cli("cloud", "on", "--accept-disclaimer")
+    cli("distill", "on", "--accept-disclaimer")
     capsys.readouterr()
     assert cli() == 0
     out = capsys.readouterr().out
-    assert "Cloud learning on · anthropic/claude-sonnet-5.5 via OpenRouter" in out
-    cli("cloud", "off")
+    assert "Frontier distillation on · anthropic/claude-sonnet-5.5 via OpenRouter" in out
+    cli("distill", "off")
     capsys.readouterr()
     cli()
-    assert "Cloud learning" not in capsys.readouterr().out
+    assert "Frontier distillation" not in capsys.readouterr().out
 
 
 def test_cli_cloud_needs_an_installation(tmp_path, capsys):
@@ -916,3 +924,26 @@ def test_judged_rows_keep_who_decided_through_the_journal(store, provider, plain
     asked = len(provider.chats)
     judged.judge(LocalJudge("yes"), journal, steps, {"m1": OLD}, {"m1": NEW}, "scale-1.0", lambda: None, store=store)
     assert len(provider.chats) == asked  # a resumed Dream pays once
+
+
+def test_an_api_judge_asks_one_answer_per_call(store, provider, plain_prompts):
+    """Billed per token: each answer its own request (the batching is for
+    agent CLIs, which pay per call: tests/test_judged_batch.py)."""
+    from songe.sleep import judged
+
+    class Journal(dict):
+        def load(self, name, default):
+            return self.get(name, default)
+
+        def unit(self, name, make):
+            if name not in self:
+                self[name] = make()
+            return self[name]
+
+    turn_on(store)
+    provider.requests.clear()
+    steps = [STEP | {"id": f"m{i}"} for i in range(3)]
+    rows = judged.judge(LocalJudge("yes"), Journal(), steps, dict.fromkeys(("m0", "m1", "m2"), OLD),
+                        dict.fromkeys(("m0", "m1", "m2"), NEW), "scale-1.0", lambda: None, store=store)
+    assert len(provider.chats) == 6 and all(r["judge"] == "cloud" for r in rows)
+    assert all("### Item" not in json.loads(r.content)["messages"][0]["content"] for r in provider.chats)

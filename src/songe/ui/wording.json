@@ -18,6 +18,10 @@
     "ahead": ""
   },
   "unit": {
+    "gpus": [
+      "GPU",
+      "GPUs"
+    ],
     "moments": [
       "moment",
       "moments"
@@ -73,6 +77,10 @@
     "conversations_read": [
       "conversation",
       "conversations"
+    ],
+    "tokens": [
+      "token",
+      "tokens"
     ],
     "chars": [
       "char",
@@ -369,10 +377,10 @@
   "training_example": "about {time} per example",
   "training_unmeasured": "Training window · measured before the first Deep Dream",
   "cloud": {
-    "row": "Learn with a cloud model",
+    "row": "Frontier distillation",
     "whats_sent": "What's sent?",
     "configure": "Configure",
-    "badge": "Cloud learning on",
+    "badge": "Frontier distillation on",
     "badge_title": "Dreams may ask {model} via {provider}; your agent still runs on your own model",
     "signature_on": "Your agent stays on this machine · Dreams use a cloud model",
     "on_line": "{model} · {spent} of {budget} tonight",
@@ -380,10 +388,16 @@
     "cancel": "Cancel",
     "close": "Close",
     "terms": "Provider terms",
-    "setup_title": "Cloud model",
+    "setup_title": "Frontier distillation",
     "provider": "Provider",
     "provider_openrouter": "OpenRouter · recommended",
     "provider_custom": "Another OpenAI-compatible endpoint",
+    "provider_agent": "{name} (your login)",
+    "provider_agent_files": "{name} (your login) · can read files",
+    "model_agent_default": "blank for its default model",
+    "budget_calls": "Calls per night",
+    "agent_accept": "Test or Save accepts these lines for {name}.",
+    "on_line_agent": "{provider} (your login) · {used} of {budget} calls tonight",
     "base_url": "Base URL",
     "model": "Model",
     "model_other": "Other model id…",
@@ -396,8 +410,8 @@
     "testing": "Testing…",
     "save": "Save",
     "turn_on": "Test and turn on",
-    "turned_on": "Cloud learning on · {message}",
-    "turned_off": "Cloud learning off · no more calls",
+    "turned_on": "Frontier distillation on · {message}",
+    "turned_off": "Frontier distillation off · no more calls",
     "saved": "Saved",
     "calls_title": "Calls · night of {night}",
     "calls_none": "No calls yet",
@@ -542,6 +556,20 @@
   "deep_off_count": " · {n} off",
   "deep_pick_done": "Done editing",
   "deep_auto_start": "Always start with these lessons",
+  "deep_gpus_title": "GPUs",
+  "deep_gpu": "GPU {n} · {name} · {free} GB free",
+  "deep_gpus_one": "Trains on 1 of {chosen}: the model fits on one",
+  "deep_gpus_only": "Trains on this GPU",
+  "deep_gpus_4bit": "Trains on {uses} in 4-bit: the model is too big for them as it is",
+  "deep_gpus_split": "Trains on {uses} of {chosen}, the model split between them",
+  "deep_gpus_unknown": "These GPUs' memory readings are unavailable",
+  "deep_gpus_keep_one": "Keep at least one GPU",
+  "deep_import": "Import previous lessons",
+  "deep_import_about": "{lessons} from {models}, which you used before. Imported, they are trained like this model's own; untick any you don't want.",
+  "deep_from": "From {model}",
+  "deep_import_later": "Not now",
+  "lesson_forgotten": "its conversations were forgotten · not practised",
+  "lesson_already": "already does this · not trained",
   "ago": {
     "now": "just now",
     "minutes": "{n} min ago",
