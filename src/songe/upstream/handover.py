@@ -117,16 +117,31 @@ def blocker(process, uid, *, run=subprocess.run, proc=Path("/proc")):
         None,
     )
     if unit:
-        scope = "--user " if "/user.slice/" in cgroup and "user@" in cgroup else ""
-        sudo = "" if scope else "sudo "
-        return ("systemd starts it again when it stops",
-                f"{sudo}systemctl {scope}disable --now {unit}")
+        # Only the unit's own process is started again when it stops: a
+        # server merely started from inside a service (a terminal a service
+        # opened, a CI runner) is the user's to stop.
+        user = "/user.slice/" in cgroup and "user@" in cgroup
+        if main_pid(unit, user, run=run) == process.pid:
+            scope = "--user " if user else ""
+            sudo = "" if user else "sudo "
+            return ("systemd starts it again when it stops",
+                    f"{sudo}systemctl {scope}disable --now {unit}")
     if process.ppid() == 1 and _darwin():
         label = launchd_label(process.pid, run=run)
         if label:
             return ("launchd starts it again when it stops",
                     f"launchctl bootout gui/{os.getuid()}/{label}")
     return None, None
+
+
+def main_pid(unit, user, *, run=subprocess.run):
+    """The main process of a systemd unit, or None when it cannot be read."""
+    command = ["systemctl", *(["--user"] if user else []), "show", "-p", "MainPID", "--value", unit]
+    try:
+        out = run(command, capture_output=True, text=True, timeout=10).stdout.strip()
+        return int(out) if out.isdigit() and int(out) > 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
 
 
 def _darwin():

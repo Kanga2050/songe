@@ -167,7 +167,8 @@ class FakeProcess(SimpleNamespace):
 def test_servers_that_would_come_back_or_are_not_songes_to_stop(tmp_path, cgroup, reason, fix):
     (tmp_path / "42").mkdir()
     (tmp_path / "42" / "cgroup").write_text(cgroup)
-    why, how = handover.blocker(FakeProcess(pid=42, parent=7), None, proc=tmp_path)
+    main = lambda *a, **k: SimpleNamespace(stdout="42\n")  # noqa: E731 - the unit's own process
+    why, how = handover.blocker(FakeProcess(pid=42, parent=7), None, run=main, proc=tmp_path)
     assert (reason is None and why is None) or reason in why
     assert how == fix
 
@@ -205,3 +206,12 @@ class SimpleStore:
 
     def set(self, key, value):
         self.data[key] = value
+
+
+def test_a_server_only_started_from_inside_a_service_is_the_users(tmp_path):
+    """A CI runner or a terminal a service opened: systemd restarts the
+    service's own process, not the server started from it."""
+    (tmp_path / "42").mkdir()
+    (tmp_path / "42" / "cgroup").write_text("0::/system.slice/actions.runner.service\n")
+    runner = lambda *a, **k: SimpleNamespace(stdout="7\n")  # noqa: E731
+    assert handover.blocker(FakeProcess(pid=42, parent=7), None, run=runner, proc=tmp_path) == (None, None)
