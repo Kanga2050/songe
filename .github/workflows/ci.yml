@@ -206,6 +206,6 @@ jobs:
           set -e
           cat /tmp/main-regression.log
           test "$result" -eq 1
-          grep "KeyError: 'preservation'" /tmp/main-regression.log
+          grep "Adopted despite existing behavior losses" /tmp/main-regression.log
           cp /tmp/fixed-worker.py src/songe/sleep/worker.py
           uv run --no-sync pytest -q tests/test_preservation_gate.py tests/test_preservation_replay.py
