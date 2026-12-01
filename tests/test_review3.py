@@ -90,6 +90,7 @@ def test_default_calibration_compact_hf_template_and_partial_retry(
         model=str(tmp_path / "base"), upstream="llamacpp", artifact_kind=kind
     )
     response_budget = config.response_tokens
+    probe_sequence = 2 * response_budget
     config.save(tmp_path)
     attempts = 0
 
@@ -107,9 +108,9 @@ def test_default_calibration_compact_hf_template_and_partial_retry(
             with monkeypatch.context() as patch:
                 patch.setattr(Store, "set", interrupt)
                 with pytest.raises(RuntimeError, match="interrupted"):
-                    calibrate._calibrate(Config.load(tmp_path), tmp_path, (256,))
+                    calibrate._calibrate(Config.load(tmp_path), tmp_path, (probe_sequence,))
             return SimpleNamespace(returncode=1)
-        calibrate._calibrate(Config.load(tmp_path), tmp_path, (256,))
+        calibrate._calibrate(Config.load(tmp_path), tmp_path, (probe_sequence,))
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(memory, "guarded_run", child)
