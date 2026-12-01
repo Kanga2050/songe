@@ -719,7 +719,19 @@ def model_learning(config, store, model, activity=None):
         "collecting": collecting(config, store),
         # A pressed Deep Dream between its runs (measuring, then training): its step.
         "deep_waiting": deep_waiting(store, model, current),
+        # The Deep Dream panel's GPU chooser on a machine with several GPUs:
+        # {cards, chosen, uses} (capacity.gpu_choice), else None.
+        "gpus": gpu_choice(config),
     }
+
+
+def gpu_choice(config):
+    from .capacity import gpu_choice as choice
+
+    try:
+        return choice(config)
+    except Exception:  # noqa: BLE001 - the panel is optional; the page must render
+        return None
 
 
 def deep_lessons(store):

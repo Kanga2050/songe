@@ -3243,8 +3243,14 @@ class ModelScheduler(Scheduler):
                     await asyncio.to_thread(self.missing_packages, row["id"]))
                 if untrainable:
                     logger.warning("practice_skipped %s: missing packages", row["id"])
-                wants_practice = practice and not untrainable and await asyncio.to_thread(
-                    practice_store.wanted, learner, per_signal
+                # Imported lessons still to check count too: an import copies
+                # their scenes, so nothing is left to write, yet the check
+                # (inherit.check_imported, below) must run before they train.
+                from .inherit import to_check
+
+                wants_practice = practice and not untrainable and bool(
+                    await asyncio.to_thread(practice_store.wanted, learner, per_signal)
+                    or await asyncio.to_thread(to_check, learner)
                 )
                 if not unread and not wants_practice:
                     if quick:

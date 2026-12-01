@@ -132,3 +132,26 @@ def test_select_devices_resolves_like_the_guard():
     assert len(select_devices(torch, TorchOptions())) == 3  # allowed; the backend then uses as few as needed
     one = select_devices(torch, TorchOptions(device="cuda:1"))
     assert [d.type for d in one] == ["cuda:1"]  # passed through as asked
+
+
+def test_the_panel_shows_every_gpu_and_the_ones_a_dream_trains_on(config, three_cards, tmp_path):
+    from songe import capacity
+
+    devices, platform = three_cards
+    capacity._GPUS.update(at=0.0, value=None)
+    config.model = weights(tmp_path / "small", 800)
+    choice = capacity.gpu_choice(config, platform)
+    assert [c["id"] for c in choice["cards"]] == UUIDS
+    assert choice["chosen"] == "all" and choice["uses"] == [UUIDS[0]] and choice["fits"] is True
+    config.model = weights(tmp_path / "big", 1800)
+    config.torch_options = {"gpus": [UUIDS[2], UUIDS[1]]}
+    capacity._GPUS.update(at=0.0, value=None)
+    choice = capacity.gpu_choice(config, platform)
+    assert choice["chosen"] == [UUIDS[2], UUIDS[1]] and choice["uses"] == [UUIDS[2], UUIDS[1]]
+    config.torch_options = {"gpus": [UUIDS[0]]}  # 1800 on one 1000 card: 4-bit
+    capacity._GPUS.update(at=0.0, value=None)
+    assert capacity.gpu_choice(config, platform)["fits"] is False
+    one = SimpleNamespace(name="linux", accelerators=lambda: devices[:1])
+    capacity._GPUS.update(at=0.0, value=None)
+    assert capacity.gpu_choice(config, one) is None  # one GPU: no chooser
+    capacity._GPUS.update(at=0.0, value=None)

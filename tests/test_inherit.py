@@ -397,3 +397,33 @@ def test_quick_dream_puts_imported_preferences_in_the_prompt(config, store):
     lessons.set_off(new, "u1", False)
     quick.quick_dream(new, config)
     assert [lesson["text"] for lesson in quick.active(new)] == [always]
+
+
+async def test_a_dream_checks_imported_lessons_even_with_nothing_to_write(config, store, monkeypatch):
+    """Live (granite-4.2-8b, 13 imported lessons): the import copied every
+    scene, so no practice was wanted and nothing was unread; the scheduler
+    skipped the model and the check never ran before training."""
+    from songe.models import registry
+    from tests.test_reading import scheduler_for
+
+    config.learning = "dreams"
+    registry.migrate(config, store)
+    registry.observe(config, store, "learner")
+    learner, old = store.scoped("learner"), store.scoped(OLD)
+    learned(old)
+    for sid in ("c1", "r1"):
+        for n in range(1, config.practice_per_signal + 1):  # fully practised there
+            marked_scene(old, sid, n)
+    inherit.import_lessons(learner)
+    assert practice.wanted(learner, config.practice_per_signal) == []
+    assert inherit.to_check(learner)
+    checked = []
+
+    async def check_imported(store, reader, **kw):
+        checked.append(store.model_key)
+        return 0
+
+    monkeypatch.setattr(inherit, "check_imported", check_imported)
+    scheduler, _ = scheduler_for(config, store, monkeypatch, loaded=["learner"])
+    await scheduler.read_sessions(practice=True, force=True, only="learner")
+    assert checked == ["learner"]
