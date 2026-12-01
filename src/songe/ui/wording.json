@@ -18,6 +18,10 @@
     "ahead": ""
   },
   "unit": {
+    "gpus": [
+      "GPU",
+      "GPUs"
+    ],
     "moments": [
       "moment",
       "moments"
@@ -552,6 +556,20 @@
   "deep_off_count": " · {n} off",
   "deep_pick_done": "Done editing",
   "deep_auto_start": "Always start with these lessons",
+  "deep_gpus_title": "GPUs",
+  "deep_gpu": "GPU {n} · {name} · {free} GB free",
+  "deep_gpus_one": "Trains on 1 of {chosen}: the model fits on one",
+  "deep_gpus_only": "Trains on this GPU",
+  "deep_gpus_4bit": "Trains on {uses} in 4-bit: the model is too big for them as it is",
+  "deep_gpus_split": "Trains on {uses} of {chosen}, the model split between them",
+  "deep_gpus_unknown": "These GPUs' memory readings are unavailable",
+  "deep_gpus_keep_one": "Keep at least one GPU",
+  "deep_import": "Import previous lessons",
+  "deep_import_about": "{lessons} from {models}, which you used before. Imported, they are trained like this model's own; untick any you don't want.",
+  "deep_from": "From {model}",
+  "deep_import_later": "Not now",
+  "lesson_forgotten": "its conversations were forgotten · not practised",
+  "lesson_already": "already does this · not trained",
   "ago": {
     "now": "just now",
     "minutes": "{n} min ago",

@@ -164,6 +164,10 @@ def test_ordinary_code_is_left_alone(text):
     ('git config user.email "frank@example.com"', "frank@example.com", "[EMAIL]"),
     ("call +1 415-555-0132 tomorrow", "415-555-0132", "[PHONE]"),
     ("office: (020) 7946 0958", "7946 0958", "[PHONE]"),
+    ("please call 0116 555 0192 at least 24 hours in advance", "0116 555 0192", "[PHONE]"),
+    ("Action Fraud: 0300 123 2040.", "123 2040", "[PHONE]"),
+    ("mobile 07700 900123", "900123", "[PHONE]"),
+    ("Paris: 01 23 45 67 89", "45 67 89", "[PHONE]"),
     ("ssh deploy@10.0.12.7 -p 22", "10.0.12.7", "[IP]"),
     ("server at 203.0.113.42:8080", "203.0.113.42", "[IP]"),
 ])
@@ -180,6 +184,9 @@ def test_contact_details_and_addresses_are_redacted(text, gone, mark):
     "commit 1a2b3c4 fixed 3 tests in 12.5 s",
     "board:\n2048 1024 512 256\n4 8 16 32",
     "sizes 1024 2048 4096 8192 tokens",
+    "invoice 0019284731, order 204-5512731-0091",
+    "dates 05.11.2026 and 01-12-2026, bits 0110 1001 1100 0011",
+    "port 0 8080 and 0 1 2 3 4 5",
 ])
 def test_ordinary_numbers_and_decorators_stay(text):
     assert redact(text) == text
@@ -917,3 +924,26 @@ def test_judged_rows_keep_who_decided_through_the_journal(store, provider, plain
     asked = len(provider.chats)
     judged.judge(LocalJudge("yes"), journal, steps, {"m1": OLD}, {"m1": NEW}, "scale-1.0", lambda: None, store=store)
     assert len(provider.chats) == asked  # a resumed Dream pays once
+
+
+def test_an_api_judge_asks_one_answer_per_call(store, provider, plain_prompts):
+    """Billed per token: each answer its own request (the batching is for
+    agent CLIs, which pay per call: tests/test_judged_batch.py)."""
+    from songe.sleep import judged
+
+    class Journal(dict):
+        def load(self, name, default):
+            return self.get(name, default)
+
+        def unit(self, name, make):
+            if name not in self:
+                self[name] = make()
+            return self[name]
+
+    turn_on(store)
+    provider.requests.clear()
+    steps = [STEP | {"id": f"m{i}"} for i in range(3)]
+    rows = judged.judge(LocalJudge("yes"), Journal(), steps, dict.fromkeys(("m0", "m1", "m2"), OLD),
+                        dict.fromkeys(("m0", "m1", "m2"), NEW), "scale-1.0", lambda: None, store=store)
+    assert len(provider.chats) == 6 and all(r["judge"] == "cloud" for r in rows)
+    assert all("### Item" not in json.loads(r.content)["messages"][0]["content"] for r in provider.chats)
