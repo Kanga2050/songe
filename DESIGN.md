@@ -1,6 +1,6 @@
 # Songe — design
 
-A local model that sleeps. You use it during the day through your usual agent. When the machine is idle and on power, it re-reads what happened, learns from the consequences of its own actions, and wakes up as a slightly better model under the same name. Nothing leaves the machine unless the user turns on the optional cloud model (§9).
+A local model that sleeps. You use it during the day through your usual agent. When the machine is idle and on power, it re-reads what happened, learns from the consequences of its own actions, and wakes up as a slightly better model under the same name. Nothing leaves the machine unless the user turns on the optional Frontier distillation (a cloud model, §9).
 
 This document is the build spec. Where it says **verify**, the builder must confirm the fact against installed source code or a real run before relying on it and record the result in its tests or notes.
 
@@ -10,7 +10,7 @@ This document is the build spec. Where it says **verify**, the builder must conf
 
 1. **Learning needs a signal that the model did not already have.** A model cannot learn from its own output alone; that only re-confirms what it believes. The only new information a local model receives is *what happened after it acted*: the tool result, the error, the test output, the user's next message. Call this **hindsight**. Every design choice below follows from treating hindsight as the training signal.
 
-2. **The same model is a better teacher when it can see the hindsight.** Given the context *and* what happened next, a model can usually tell what it should have done. Given only the context, it cannot. The gap between those two distributions is exactly what the model failed to anticipate. Learning = closing that gap, so that tomorrow the model anticipates what today it only saw in hindsight. No external teacher, no reward model, no cloud.
+2. **The same model is a better teacher when it can see the hindsight.** Given the context *and* what happened next, a model can usually tell what it should have done. Given only the context, it cannot. The gap between those two distributions is exactly what the model failed to anticipate. Learning = closing that gap, so that tomorrow the model anticipates what today it only saw in hindsight. No external teacher, no reward model, no cloud by default (the optional Frontier distillation, §9, adds a cloud model that writes reference answers and judges the check).
 
 3. **Never act at night.** Re-running the user's tools in their repo while they sleep is unsafe and has side effects. Consequences are only ever read from the log; nothing is executed. Verification comes from what already happened.
 
@@ -142,4 +142,4 @@ Production bar:
 - README: what it is, install, what it changes on your machine, how to remove it.
 
 ## 9. Non-goals
-Accounts, telemetry, training in the cloud (the opt-in cloud model, off by default, is the only thing that may send redacted text off the machine); running the user's tools or touching their files (practice runs only in an isolated sandbox); multi-device sync; a chat UI. Ollama, Linux and CUDA, once non-goals for v1, are supported; reinforcement learning is planned (see ROADMAP.md).
+Accounts, telemetry, training in the cloud (Frontier distillation, `songe distill on`, off by default, is the only thing that may send anything off the machine: redacted practice and check text, within a nightly budget, to a cloud model that writes reference answers and judges the check; with Codex as that model, Codex can also read files unredacted, which the user accepts separately; training stays local); running the user's tools or touching their files (practice runs only in an isolated sandbox); multi-device sync; a chat UI. Ollama, Linux and CUDA, once non-goals for v1, are supported; reinforcement learning is planned (see ROADMAP.md).
