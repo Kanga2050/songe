@@ -230,13 +230,13 @@ def tensor_sizes(model, rank):
                 if not 0 < size <= min(file.stat().st_size, 100_000_000):
                     continue
                 header = json.loads(stream.read(size))
-            headers.append((file, header))
+            headers.append(header)
             for name, tensor in header.items():
                 if name.endswith(BNB_STATE_SUFFIXES):
                     states[name.rsplit(".quant_state.", 1)[0]] = (file, 8 + size, tensor)
         except (OSError, ValueError, TypeError, AttributeError):
             continue
-    for file, header in headers:
+    for header in headers:
         try:
             for name, tensor in header.items():
                 if name == "__metadata__" or name.endswith(BNB_STATE_SUFFIXES):
