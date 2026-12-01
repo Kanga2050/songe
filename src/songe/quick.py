@@ -346,7 +346,12 @@ def saved_min_sessions(store):
 def candidates(store, limit, min_sessions=2):
     """Clusters of near-identical lessons for the prompt, best first: the
     admitted ones (admitted) that no adopted Deep Dream has absorbed."""
+    from .lessons import off_ids
+
     clusters = admitted(store, min_sessions, set(store.get("absorbed_signals") or []))
+    # Turned off by the user: out of the prompt, also with a new correction on it.
+    off = off_ids(store)
+    clusters = [c for c in clusters if not off & set(c["signals"])]
     clusters.sort(key=lambda c: (-len(c["signals"]), -c["newest"]))
     return clusters[:limit]
 
@@ -536,12 +541,17 @@ def split(store, clusters):
     """Published lessons keep their wording: a candidate that shares a signal
     with one (or says the same) adds its signals to it. Returns (published,
     with new signals added; the clusters that are new)."""
+    from .lessons import off_ids
+
     by_id = {s["id"]: s for s in reading.signals(store)}
+    off = off_ids(store)
 
     def still_belongs(lesson):
         # Published under looser rules, or a model echo: it leaves the prompt.
-        if ECHO.search(lesson["text"]):
-            return False
+        if ECHO.search(lesson["text"]) or off & set(lesson["signals"]):
+            return False  # (also a lesson the user turned off)
+        if lesson.get("edited"):
+            return True  # the user's own words: kept as they wrote them
         if lesson.get("rule") and not lesson.get("joined"):
             # The user's own sentence: a standing rule, or a preference of
             # theirs that one of its signals still holds.
@@ -611,6 +621,14 @@ def quick_dream(store, config, now=None, merged=None, kept=None):
         text = redact_secrets(rule or tidy(c["text"]))
         pool.append({"text": text[:LESSON_CHARS].rstrip(), "signals": c["signals"],
                      "count": len(c["signals"]), "rule": bool(rule)})
+    # The user's own wording wins over any read or tidied text (lessons.edit).
+    from .lessons import choices
+
+    edits = choices(store)["edits"]
+    for lesson in pool:
+        mine = next((edits[sid] for sid in lesson["signals"] if sid in edits), None)
+        if mine:
+            lesson.update(text=mine, rule=True, edited=True)
     # One lesson per sentence: the same text twice is one lesson.
     unique = {}
     for lesson in pool:
@@ -647,6 +665,7 @@ def quick_dream(store, config, now=None, merged=None, kept=None):
                 "rule": bool(c.get("rule")),
             }
             | ({"joined": True} if c.get("joined") else {})
+            | ({"edited": True} if c.get("edited") else {})
         )
     added = sum(1 for lesson in lessons if lesson["added_at"] == now)
     before = {lesson["id"]: lesson["text"] for lesson in current["lessons"]}
@@ -720,6 +739,36 @@ def remove(store, lesson_id):
             "updated_at": time.time(),
         },
     )
+
+
+def drop_signals(store, signal_ids):
+    """Lessons holding any of these signals leave the prompt now, not as
+    removed (lessons.set_off: turned on again, a Quick Dream can put them
+    back). Returns how many left."""
+    ids = set(signal_ids)
+    current = state(store)
+    kept = [lesson for lesson in current["lessons"] if not ids & set(lesson["signals"])]
+    if len(kept) == len(current["lessons"]):
+        return 0
+    store.set(KEY, current | {"lessons": kept, "version": current["version"] + 1, "updated_at": time.time()})
+    return len(current["lessons"]) - len(kept)
+
+
+def reword(store, signal_ids, text):
+    """A prompt lesson holding any of these signals takes the user's wording
+    now (lessons.edit); the next Quick Dream keeps it."""
+    ids = set(signal_ids)
+    current = state(store)
+    changed = False
+    lessons = []
+    for lesson in current["lessons"]:
+        if ids & set(lesson["signals"]) and lesson["text"] != text:
+            lesson = lesson | {"text": text, "rule": True, "edited": True}
+            changed = True
+        lessons.append(lesson)
+    if changed:
+        store.set(KEY, current | {"lessons": lessons, "version": current["version"] + 1, "updated_at": time.time()})
+    return changed
 
 
 def undo(store, entry_id):
