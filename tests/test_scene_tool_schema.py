@@ -15,7 +15,10 @@ def tools(*names):
 
 def tool_nodes(schema):
     p = schema["properties"]
-    return [p["steps"]["items"], p["right_steps"]["items"], p["moment"]["properties"]["step"]]
+    nodes = [p["steps"]["items"], p["moment"]["properties"]["step"]]
+    if "right_steps" in p:
+        nodes.append(p["right_steps"]["items"])
+    return nodes
 
 
 class Writer:

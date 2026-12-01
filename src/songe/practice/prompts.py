@@ -239,8 +239,10 @@ def scene_schema(request_tools, tools):
     allowed = sorted({""} | {name for t in tools
                               if isinstance(name := t.get("function", {}).get("name"), str) and name})
     properties = schema["properties"]
-    for step in (properties["steps"]["items"], properties["right_steps"]["items"],
-                 properties["moment"]["properties"]["step"]):
+    steps = [properties["steps"]["items"], properties["moment"]["properties"]["step"]]
+    if "right_steps" in properties:
+        steps.append(properties["right_steps"]["items"])
+    for step in steps:
         step["properties"]["tool"]["enum"] = allowed
     return schema
 
