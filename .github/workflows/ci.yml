@@ -185,3 +185,27 @@ jobs:
       - name: Server log
         if: failure()
         run: docker logs server 2>&1 | tail -100
+
+  preservation-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - name: Show the native preservation veto regression on main
+        shell: bash
+        run: |
+          cp src/songe/sleep/worker.py /tmp/fixed-worker.py
+          git fetch origin main
+          git show origin/main:src/songe/sleep/worker.py > src/songe/sleep/worker.py
+          set +e
+          uv run --no-sync pytest -q tests/test_preservation_gate.py::test_native_gate_rejects_losses_even_when_every_new_lesson_moment_wins > /tmp/main-regression.log 2>&1
+          result=$?
+          set -e
+          cat /tmp/main-regression.log
+          test "$result" -eq 1
+          grep "KeyError: 'preservation'" /tmp/main-regression.log
+          cp /tmp/fixed-worker.py src/songe/sleep/worker.py
+          uv run --no-sync pytest -q tests/test_preservation_gate.py tests/test_preservation_replay.py
