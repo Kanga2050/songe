@@ -926,6 +926,30 @@ def test_judged_rows_keep_who_decided_through_the_journal(store, provider, plain
     assert len(provider.chats) == asked  # a resumed Dream pays once
 
 
+def test_the_answer_in_use_is_judged_once_across_strengths(store, provider, plain_prompts):
+    """Each strength's candidate is new; the answer in use is the same one."""
+    from songe.sleep import judged
+
+    class Journal:
+        def __init__(self):
+            self.saved = {}
+
+        def unit(self, name, make):
+            if name not in self.saved:
+                self.saved[name] = make()
+            return self.saved[name]
+
+    turn_on(store)
+    provider.verdicts, provider.answered = ["no", "yes", "yes"], 0
+    journal, before = Journal(), {"m1": OLD}
+    asked = len(provider.chats)
+    one = judged.judge(LocalJudge("yes"), journal, [STEP], before, {"m1": NEW}, "scale-1.0", lambda: None, store=store)
+    half = {"text": "", "tool_calls": [{"name": "bash", "arguments": {"command": "git commit -m 'fix: shorter'"}}]}
+    two = judged.judge(LocalJudge("yes"), journal, [STEP], before, {"m1": half}, "scale-0.5", lambda: None, store=store)
+    assert len(provider.chats) - asked == 3  # old once, each candidate once
+    assert one[0]["outcome"] == two[0]["outcome"] == "win"
+
+
 def test_an_api_judge_asks_one_answer_per_call(store, provider, plain_prompts):
     """Billed per token: each answer its own request (the batching is for
     agent CLIs, which pay per call: tests/test_judged_batch.py)."""
@@ -942,7 +966,10 @@ def test_an_api_judge_asks_one_answer_per_call(store, provider, plain_prompts):
 
     turn_on(store)
     provider.requests.clear()
-    steps = [STEP | {"id": f"m{i}"} for i in range(3)]
+    # Three different questions: the same question with the same answer is
+    # asked once (test_the_answer_in_use_is_judged_once_across_strengths).
+    steps = [STEP | {"id": f"m{i}", "context": [{"role": "user", "content": f"commit change {i}"}]}
+             for i in range(3)]
     rows = judged.judge(LocalJudge("yes"), Journal(), steps, dict.fromkeys(("m0", "m1", "m2"), OLD),
                         dict.fromkeys(("m0", "m1", "m2"), NEW), "scale-1.0", lambda: None, store=store)
     assert len(provider.chats) == 6 and all(r["judge"] == "cloud" for r in rows)

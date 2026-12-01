@@ -869,6 +869,11 @@ class Store:
             db.execute(
                 "DELETE FROM state WHERE key IN ('wake_last','dream_volume') OR key LIKE 'model:%:wake_last' OR key LIKE 'model:%:dream_volume'"
             )
+            # The "already does this" check's evidence quotes practice scenes,
+            # which go above (inherit.check_imported).
+            db.execute(
+                "DELETE FROM state WHERE key='imported_checks' OR key LIKE 'model:%:imported_checks'"
+            )
             # Quick Dream lessons are written from the conversations.
             db.execute(
                 "DELETE FROM state WHERE key IN ('prompt_lessons','absorbed_signals','trained_signals','quick_seen','quick_last','quick_history','seen_dreams','quick_checked','dream_stopped','dream_pending_wait','dream_preparing','machine_measured','memory_wait','dream_memory_waits','dream_capacity_edges','fit_wait') OR key LIKE 'model:%:fit_wait' OR key LIKE 'model:%:dream_capacity_edges' OR key LIKE 'model:%:memory_wait' OR key LIKE 'model:%:dream_memory_waits' OR key LIKE 'model:%:dream_pending_wait' OR key LIKE 'model:%:dream_preparing' OR key LIKE 'model:%:machine_measured' OR key LIKE 'model:%:quick_checked' OR key LIKE 'model:%:dream_stopped' OR key LIKE 'model:%:quick_history' OR key LIKE 'model:%:seen_dreams' OR key LIKE 'model:%:prompt_lessons' OR key LIKE 'model:%:absorbed_signals' OR key LIKE 'model:%:trained_signals' OR key LIKE 'model:%:quick_seen' OR key LIKE 'model:%:quick_last'"
@@ -1574,7 +1579,7 @@ class Store:
     def scoreboard_from_steps(self):
         from datetime import datetime, timezone
 
-        from .steps import tool_outcome, valid_action
+        from .steps import tool_calls, tool_outcome, valid_action
 
         errors = {
             "tool_error",
@@ -1609,7 +1614,7 @@ class Store:
                 action = step["action"]
                 key = (
                     digest(
-                        [c.get("function", c) for c in action.get("tool_calls", [])]
+                        [c.get("function", c) for c in tool_calls(action)]
                         or action
                     )
                     if failed

@@ -105,6 +105,7 @@ async function send(action, payload) {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.error || failed(r));
     if (action === 'undo') say(W.restored);
+    else if (action === 'forget') say(W.forgotten);
     else if (action === 'pause' || action === 'resume') say(W.dream_notice[action]);
     else if (data.since) say(fill(W.quick_nothing, {when: when(data.since)}));  // nothing new since then
     else if (data.message) say(data.message);  // Dream: what started, or what it waits on
@@ -401,11 +402,28 @@ function deepLessonItem(model, l, pick) {
   if (box) box.addEventListener('change', () => control('lesson_off', {model, id: l.id, off: !box.checked}));
   // The whole lesson, clamped to three lines (all of it in the editor), its
   // evidence a muted line under it; the checkbox and Edit at the sides.
-  return el('li', {class: `lesson-row${l.off || l.already ? ' off' : ''}${l.already ? ' already' : ''}`}, box,
+  // Already does this: how many practice scenes said so, and on a click the
+  // scenes themselves (this model's answers without and with the lesson).
+  const check = l.already && l.check, open = check && expanded.has(`check:${l.id}`);
+  const already = l.already ? ` · ${check ? fill(W.lesson_already_n, check) : W.lesson_already}` : '';
+  return el('li', {class: `lesson-row${l.off ? ' off' : ''}${l.already ? ' already' : ''}`}, box,
     el('div', {class: 'lesson-main'},
       el('span', {class: 'lesson-text', title: l.text}, l.text),
-      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}${l.forgotten ? ` · ${W.lesson_forgotten}` : ''}${l.already ? ` · ${W.lesson_already}` : ''}`)),
+      el('span', {class: 'lesson-facts'},
+        sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}${l.forgotten ? ` · ${W.lesson_forgotten}` : ''}${already}`),
+        check?.examples?.length ? el('button', {type: 'button', class: 'text-action check-why', 'aria-expanded': String(Boolean(open)),
+          onclick: e => { e.stopPropagation(); toggle(`check:${l.id}`); }}, open ? W.check_hide : W.check_why) : null),
+      open ? checkEvidence(check) : null),
     pick ? el('button', {type: 'button', class: 'outline-small lesson-edit-link', onclick: () => startEditing(l)}, W.lesson_edit) : null);
+}
+// The scenes behind "already does this": the request, both answers, the judge.
+function checkEvidence(check) {
+  return el('div', {class: 'check-evidence'}, check.examples.map(e => el('div', {class: 'check-example'},
+    e.request ? el('p', {class: 'check-request muted'}, fill(W.check_scene, {request: e.request})) : null,
+    el('div', {class: 'check-pair'},
+      el('div', {class: 'check-answer'}, el('h5', {}, W.check_without), el('pre', {}, e.without || '—')),
+      el('div', {class: 'check-answer'}, el('h5', {}, W.check_with), el('pre', {}, e.with || '—'))),
+    el('p', {class: 'check-judged'}, W.check_judged[e.judged] || W.check_judged.unsure))));
 }
 
 // ---- The Deep Dream panel: what it trains, before it starts ----
@@ -454,6 +472,32 @@ function deepLessonGroups(id, lessons) {
     from.map(name => [el('li', {class: 'deep-group'}, fill(W.deep_from, {model: name})),
       lessons.filter(l => l.from === name).map(l => deepLessonItem(id, l, true))])];
 }
+// Several GPUs: which ones this model's Deep Dreams may use (all by default),
+// and how many it trains on (as few as hold the model).
+function deepGpus(id, g, halt) {
+  if (!g || !g.cards || g.cards.length < 2) return null;
+  const chosen = g.chosen === 'all' ? g.cards.map(c => c.id) : g.chosen;
+  const pick = (card, on) => {
+    halt();
+    const next = g.cards.map(c => c.id).filter(x => x === card ? on : chosen.includes(x));
+    if (!next.length) { say(W.deep_gpus_keep_one, true); render(); return; }
+    control('gpus', {model: id, gpus: next.length === g.cards.length ? 'all' : next});
+  };
+  const n = chosen.length, used = g.uses.length;
+  return el('div', {class: 'deep-gpus'},
+    el('p', {class: 'deep-gpus-title'}, W.deep_gpus_title),
+    el('ul', {}, g.cards.map((c, i) => {
+      const box = el('input', {type: 'checkbox', checked: chosen.includes(c.id) ? '' : null});
+      box.addEventListener('change', e => { e.stopPropagation(); pick(c.id, box.checked); });
+      return el('li', {}, el('label', {}, box, ' ',
+        fill(W.deep_gpu, {n: i, name: c.name, free: c.free_gb ?? '?'})));
+    })),
+    el('p', {class: 'muted deep-gpus-use'}, !used ? W.deep_gpus_unknown
+      : g.fits === false ? fill(W.deep_gpus_4bit, {uses: plural(used, 'gpus')})
+      : n === 1 ? W.deep_gpus_only
+      : used === 1 ? fill(W.deep_gpus_one, {chosen: plural(n, 'gpus')})
+      : fill(W.deep_gpus_split, {uses: used, chosen: plural(n, 'gpus')})));
+}
 function deepPanelView(id, ml) {
   const d = ml?.deep_lessons || {lessons: [], on: 0, unread: 0};
   const halt = () => { if (countdown) { stopCountdown(); render(); } };
@@ -486,6 +530,7 @@ function deepPanelView(id, ml) {
     d.lessons.length
       ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, deepLessonGroups(id, d.lessons))
       : el('p', {class: 'empty'}, W.deep_none),
+    deepGpus(id, ml?.gpus, halt),
     start,
     el('div', {class: 'deep-foot'},
       el('button', {type: 'button', class: 'deep-edit', onclick: e => { e.stopPropagation(); stopCountdown(); deepPick = !deepPick; editing = null; render(); }},
@@ -1098,6 +1143,11 @@ function render() {
   if (gpu) $('gpu').textContent = fill(gpu.memory != null ? W.gpu_line : W.gpu_busy,
     {busy: gpu.busy, memory: `${(gpu.memory / 2 ** 30).toFixed(1)} GB`});
   renderCloud(status?.settings?.cloud);
+  // Delete the recordings (and the preferences read from them); learned
+  // versions stay. The other two ways back sit by what they undo.
+  $('forget').textContent = W.forget;
+  $('forget').title = W.forget_title;
+  $('forget').onclick = () => { if (window.confirm(W.forget_confirm)) control('forget', {confirm: true}); };
   $('nav').replaceChildren(all.length ? railNav(shown, models, inventory, active, rest) : '');
   $('models').replaceChildren(active ? modelView(active, models[active], inventory[active], Boolean(status?.paused)) : el('p', {class: 'empty'}, W.no_models));
 }

@@ -2005,8 +2005,13 @@ class ModelScheduler(Scheduler):
             if running:
                 # One Deep Dream at a time (live: a press mid-Dream answered
                 # "not enough conversations" and the user thought it refused).
-                from .status import deep_step
+                from .status import deep_step, dream_checking
 
+                # A check between slices says how far it is; a memory wait
+                # says what it waits on (deep_step).
+                waiting = learner.get("memory_wait") or learner.get("fit_wait")
+                if not waiting and (checking := dream_checking(learner)):
+                    return {"started": False, "message": f"A Deep Dream is {checking}"}
                 return {"started": False, "message": "A Deep Dream is already running · "
                         + deep_step(learner).removeprefix("Deep Dream · ")}
         if kind == "quick":
@@ -2408,7 +2413,12 @@ class ModelScheduler(Scheduler):
             return "this model is not supported yet"
         if self.process:
             if self.active_model == model:
-                return "a Deep Dream is running · pause or cancel it first"
+                from .status import dream_checking
+
+                checking = not self.calibrating and dream_checking(
+                    self.installation_store.scoped(model)
+                )
+                return f"a Deep Dream is {checking or 'running'} · pause or cancel it first"
             return f"{model_name(self.active_model)} is learning now"
         if any(self.in_flight.values()):
             return "the model is in use"
@@ -3262,8 +3272,11 @@ class ModelScheduler(Scheduler):
                 if untrainable:
                     logger.warning("practice_skipped %s: missing packages", row["id"])
                 volume = self.config_for(row["id"])
-                wants_practice = practice and not untrainable and await asyncio.to_thread(
-                    practice_store.wants, learner, volume
+                from .inherit import to_check
+
+                wants_practice = practice and not untrainable and bool(
+                    await asyncio.to_thread(practice_store.wants, learner, volume)
+                    or await asyncio.to_thread(to_check, learner)
                 )
                 if not unread and not wants_practice:
                     if quick:

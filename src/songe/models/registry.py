@@ -101,11 +101,14 @@ def model_config_with_keys(config, store, model):
         and saved.get("max_sequence", config.max_sequence) > 384
     ):
         overrides.update(response_tokens=384, calibration_available=False)
-    return (
-        replace(config, **overrides, model_key=row["id"]),
-        frozenset(overrides),
-        saved.keys() - MODEL_FIELDS - {"recipe_schema"},
-    )
+    resolved = replace(config, **overrides, model_key=row["id"])
+    # The GPUs the user chose for this model's Deep Dreams (set_gpus).
+    chosen = store.scoped(row["id"]).get("gpus")
+    if chosen is not None:
+        resolved = replace(
+            resolved, torch_options={**resolved.torch_options, "gpus": chosen}
+        )
+    return (resolved, frozenset(overrides), saved.keys() - MODEL_FIELDS - {"recipe_schema"})
 
 
 def save_config(config, store):
@@ -211,6 +214,24 @@ def auto_dream(store, row):
         return False
     value = store.scoped(row["id"]).get("auto_dream")
     return True if value is None else bool(value)
+
+
+def set_gpus(store, model, gpus):
+    """The GPUs this model's Deep Dreams may use: "all" (the default) or a
+    list of GPU UUIDs. It trains on as few of them as hold the model
+    (memory.gpus_needed)."""
+    row = find(store, model)
+    if not row:
+        raise ValueError(f"Unknown model: {model}")
+    if gpus != "all" and not (
+        isinstance(gpus, list)
+        and gpus
+        and all(isinstance(g, str) and g.strip() for g in gpus)
+    ):
+        raise ValueError('gpus: "all" or a nonempty list of GPU ids')
+    store.scoped(row["id"]).set("gpus", None if gpus == "all" else list(dict.fromkeys(gpus)))
+    mark_chosen(store, row["id"])
+    return find(store, row["id"])
 
 
 def set_auto_dream(store, model, on):

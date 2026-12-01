@@ -602,6 +602,37 @@ async def test_training_progress_only_changes_status_section(config, store):
         assert "step 2/10" in delta["sections"]["status"]["activity"]["now"]
 
 
+async def test_a_deep_dreams_check_shows_how_far_it_is(config, store):
+    """#337: a check ran over an hour on a big model and the Now line said
+    only "Evaluating"; it says how many moments it has measured."""
+    from songe.wording import model_summary, status_lines
+
+    learner(config, store)
+    scoped = store.scoped(config.base_identifier)
+
+    def checking(done):
+        return {"data_progress": {"phase": "check", "completed": done, "total": 24,
+                                  "unit": "measured", "eta_seconds": None}}
+
+    night = scoped.night(None, phase="check", record=checking(7))
+    worker = scheduler(config, process=object())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(config, store, scheduler=worker)),
+        base_url="http://localhost",
+    ) as client:
+        first = (await client.get("/api/state", params={"revisions": "{}"})).json()["sections"]["status"]
+        assert first["activity"]["now"] == "checking the new version · 7 of 24 moments"
+        assert first["lines"]["now"] == "Checking the new version · 7 of 24 moments"
+        assert first["training"]["data_progress"]["completed"] == 7
+        scoped.night(night, record=checking(8))
+        later = (await client.get("/api/state", params={"revisions": "{}"})).json()["sections"]["status"]
+        assert later["lines"]["now"] == "Checking the new version · 8 of 24 moments"
+    # `songe status` prints the same Now line, and the model's row the count.
+    assert dict(status_lines(later))["now"] == "Checking the new version · 8 of 24 moments"
+    row = {"id": later["activity"]["model"], "learning_level": "all"}
+    assert model_summary(row, {}, later) == ("Evaluation", "8 of 24 moments")
+
+
 def test_ready_version_waits_for_swap_and_gate_hides_old_training_progress(
     config, store
 ):
@@ -879,6 +910,20 @@ def test_the_dreams_practice_wait_says_how_many_test_moments_a_deep_dream_needs(
     monkeypatch.setattr(pool, "practice_steps", lambda scoped, split="train": [object()] * 6)
     monkeypatch.setattr(pool, "heldout_units", lambda scoped: 0)
     assert practice_wait(config, store, [{"id": "m"}]) == "collecting test moments · 0 of 1 needed to check updates"
+
+
+def test_the_page_offers_all_three_ways_back():
+    """Deleting the recordings was only `songe forget`: the page had undo
+    for a version, a Quick Dream and a preference, but not this one."""
+    script = (PAGE / "next.js").read_text(encoding="utf-8")
+    words = json.loads((PAGE / "wording.json").read_text(encoding="utf-8"))
+    for call in ("control('undo'", "control('remove_lesson'", "control('undo_quick'",
+                 "control('forget', {confirm: true})"):
+        assert call in script
+    assert 'id="forget"' in (PAGE / "next.html").read_text(encoding="utf-8")
+    # Each says what it keeps.
+    assert "Learned versions stay" in words["forget_confirm"]
+    assert "newer versions are kept" in words["restore_confirm"]
 
 
 @pytest.mark.parametrize("train,held,said", [

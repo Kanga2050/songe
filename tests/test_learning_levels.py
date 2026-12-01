@@ -323,6 +323,27 @@ def test_no_dream_starts_while_a_deep_dream_trains(levels):
     scheduler.process = None
 
 
+async def test_a_press_during_a_check_names_the_check_and_how_far(levels):
+    """#337: every press during an hour-long check said only "a Deep Dream is
+    running"; it says the Dream is checking its new version, and how far."""
+    config, store, _ = levels
+    learner = store.scoped("other")
+    night = learner.night(None, status="running", phase="check", record={"data_progress": {
+        "phase": "check", "completed": 7, "total": 24, "unit": "measured"}})
+    scheduler = ModelScheduler(config, store, SimpleNamespace())
+    scheduler.process = SimpleNamespace(returncode=None)
+    scheduler.active_model = "other"
+    pressed = await scheduler.dream("other")
+    assert pressed == {"started": False, "message": "Not yet · a Deep Dream is checking its"
+                       " new version · 7 of 24 moments · pause or cancel it first"}
+    # Between the check's slices (no worker running) the same.
+    scheduler.process = None
+    learner.night(night, status="interrupted")
+    pressed = await scheduler.dream("other")
+    assert pressed == {"started": False,
+                       "message": "A Deep Dream is checking its new version · 7 of 24 moments"}
+
+
 async def test_cancel_throws_the_dream_away_and_keeps_its_practice_untrained(levels):
     config, store, _ = levels
     learner = store.scoped("other")
@@ -445,3 +466,26 @@ async def test_a_tick_that_waited_for_a_finished_child_finds_it_gone(levels):
     await scheduler.tick()
     assert finished == [child] and scheduler.process is None
 
+
+
+async def test_the_gpus_a_model_may_use_are_saved_per_model_and_reach_its_config(levels):
+    """The Deep Dream panel's GPU chooser: all by default, a list once
+    narrowed, per model, and every Dream's config carries it."""
+    config, store, _ = levels
+    assert "gpus" not in registry.model_config(config, store, "other").torch_options
+    registry.set_gpus(store, "other", ["GPU-b", "GPU-a", "GPU-b"])
+    assert registry.model_config(config, store, "other").torch_options["gpus"] == ["GPU-b", "GPU-a"]
+    registry.register(config, store, "third")
+    assert "gpus" not in registry.model_config(config, store, "third").torch_options  # per model
+    for wrong in ([], [""], "some", [3]):
+        with pytest.raises(ValueError):
+            registry.set_gpus(store, "other", wrong)
+    app = create_app(config, store, scheduler=SimpleNamespace(active_model=None))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://localhost"
+    ) as client:
+        ok = await client.post("/api/control", json={"action": "gpus", "model": "other", "gpus": "all"})
+        assert ok.json()["ok"] is True
+        bad = await client.post("/api/control", json={"action": "gpus", "model": "other", "gpus": []})
+        assert bad.status_code == 400
+    assert "gpus" not in registry.model_config(config, store, "other").torch_options

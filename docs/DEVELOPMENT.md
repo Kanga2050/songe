@@ -38,7 +38,8 @@ songe resume
 songe sleep --dry-run         # data counts; does not import Metal or train
 songe sleep                   # learn now; power/data/memory checks still apply
 songe undo                   # load and serve the retained previous version
-songe forget                 # confirm deletion of experience; pauses learning
+songe preferences MODEL      # the preferences in the prompt; --remove N takes one out
+songe forget                 # confirm deletion of experience and preferences; pauses learning
 songe uninstall              # restore configs and remove launchd agent
 songe uninstall --purge       # also remove Songe-created weights and private data
 ```

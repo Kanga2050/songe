@@ -574,7 +574,11 @@ def model_summary(model, data, snapshot=None):
     )
     # Current work replaces everything but a measured outcome of an update.
     if working and not comparison((data.get("wake") or {}).get("last")):
-        return PHASE_LABELS.get(phase, "Learning now"), ""
+        # A check says how far it is, as the Now line does (status.work_text).
+        count = PHASE_LABELS.get(phase) == "Evaluation" and re.search(
+            r"\d+ of \d+ (?:moments|answers compared)", str(activity.get("now") or "")
+        )
+        return PHASE_LABELS.get(phase, "Learning now"), count[0] if count else ""
     # A measurement that waits for idle time, as in the top status.
     reason = re.sub(r"^waiting · ", "", str(activity.get("now") or ""))
     if (
@@ -1087,4 +1091,31 @@ def report_lines(report):
         if said:
             said = said if len(said) <= 80 else said[:79] + "…"
             lines.append(f"  {'':<11} {words['said'].format(said=said)}")
+    return lines
+
+
+# The three ways back, each saying what it removes and what it keeps:
+# `songe undo` (a learned version), `songe preferences --remove` (one note in
+# the prompt), `songe forget` (the recordings, and the notes read from them).
+UNDO_HELP = "Return a model to its previous version (newer versions stay)"
+PREFERENCES_HELP = "Preferences new sessions get · --remove N takes one out"
+PREFERENCE_REMOVED = "Preference removed · new sessions no longer get it"
+FORGET_HELP = (
+    "Delete recorded conversations and the preferences read from them"
+    " (learned versions stay)"
+)
+FORGET_CONFIRM = "Delete recorded conversations and preferences? Learned versions stay"
+FORGET_DONE = (
+    "Conversations and preferences deleted · learned versions kept · learning paused"
+)
+
+
+def preference_lines(name, lessons):
+    """`songe preferences`: one model's preferences in the prompt, numbered
+    as --remove takes them."""
+    if not lessons:
+        return [f"{name} · no preferences"]
+    lines = [f"{name} · {plural(len(lessons), 'preference')}"]
+    for n, lesson in enumerate(lessons, 1):
+        lines.append(f"  {n:>2}  {' '.join(str(lesson.get('text') or '').split())}")
     return lines

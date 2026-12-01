@@ -730,6 +730,7 @@ def api_routes(config, store, scheduler=None, *, release=None):
                 "shutdown",
                 "model",
                 "auto_dream",
+                "gpus",
                 "download_original",
                 "download_plan",
                 "remove_lesson",
@@ -819,7 +820,9 @@ def api_routes(config, store, scheduler=None, *, release=None):
                     await asyncio.to_thread(
                         quick.remove, model_scope(store, model), payload.get("id")
                     )
-                    return JSONResponse({"ok": True, "message": "Preference removed · new sessions no longer get it"})
+                    from .wording import PREFERENCE_REMOVED
+
+                    return JSONResponse({"ok": True, "message": PREFERENCE_REMOVED})
                 elif action == "read":
                     # Read the waiting conversations now, nothing more (the
                     # Deep Dream panel's "Read them first"): no practice yet,
@@ -918,6 +921,13 @@ def api_routes(config, store, scheduler=None, *, release=None):
                     if row and row.get("support") == "unsupported":
                         await asyncio.to_thread(support, store, model, "pending")
                     return JSONResponse({"ok": True, "download_original": True})
+                elif action == "gpus":
+                    # The GPUs this model's Deep Dreams may use (Deep Dream panel).
+                    from .models.registry import resolve, set_gpus
+
+                    model = resolve(store, payload.get("model"))
+                    await asyncio.to_thread(set_gpus, store, model, payload.get("gpus"))
+                    return JSONResponse({"ok": True})
                 elif action == "auto_dream":
                     # A Dream already under way finishes either way.
                     from .models.library import materialize
@@ -1308,6 +1318,14 @@ class LocalClient:
             store.invalidate_pending()
         elif action == "forget" and payload.get("confirm") is True:
             forget_experience(store)
+        elif action == "remove_lesson":
+            from . import quick
+            from .models import registry
+            from .wording import PREFERENCE_REMOVED
+
+            model = registry.resolve(store, payload.get("model"))
+            quick.remove(store.scoped(model) if model else store, payload.get("id"))
+            return {"ok": True, "message": PREFERENCE_REMOVED}
         elif action == "download_plan":
             return original_download_plan(store, payload.get("model"))
         elif action == "download_original":

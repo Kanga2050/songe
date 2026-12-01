@@ -11,6 +11,7 @@
 
 import json
 
+from ..redact import redact_secrets_value
 from ..steps import digest
 from .frame import at_step, later_steps
 
@@ -75,7 +76,9 @@ def practice_steps(store, split="train"):
     waiting = not_admitted(store) if rows else set()
     steps, contrast = [], []
     for rowid, payload, tools in rows:
-        row = json.loads(payload)
+        # Redacted again as it is trained: a scene saved before scenes were
+        # redacted (practice.store.save) still never trains a secret.
+        row = redact_secrets_value(json.loads(payload))
         if not row.get("messages"):
             continue
         if row.get("contrast"):
