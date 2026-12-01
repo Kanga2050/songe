@@ -763,7 +763,7 @@ class TorchBackend:
         tick = 1e-6
         return (
             tokens,
-            self.tokenizer.decode(tokens, skip_special_tokens=True),
+            self.sample_text(tokens),
             Stats(
                 len(prompt_ids),
                 len(tokens),
@@ -774,6 +774,10 @@ class TorchBackend:
                 prompt_seconds,
             ),
         )
+
+    def sample_text(self, tokens):
+        """Decode a saved sample exactly as sample() returns its text."""
+        return self.tokenizer.decode(tokens, skip_special_tokens=True)
 
     def _response_hidden(self, prompt, y):
         if not prompt or not y:

@@ -820,7 +820,9 @@ def api_routes(config, store, scheduler=None, *, release=None):
                     await asyncio.to_thread(
                         quick.remove, model_scope(store, model), payload.get("id")
                     )
-                    return JSONResponse({"ok": True, "message": "Preference removed · new sessions no longer get it"})
+                    from .wording import PREFERENCE_REMOVED
+
+                    return JSONResponse({"ok": True, "message": PREFERENCE_REMOVED})
                 elif action == "read":
                     # Read the waiting conversations now, nothing more (the
                     # Deep Dream panel's "Read them first"): no practice yet,
@@ -1316,6 +1318,14 @@ class LocalClient:
             store.invalidate_pending()
         elif action == "forget" and payload.get("confirm") is True:
             forget_experience(store)
+        elif action == "remove_lesson":
+            from . import quick
+            from .models import registry
+            from .wording import PREFERENCE_REMOVED
+
+            model = registry.resolve(store, payload.get("model"))
+            quick.remove(store.scoped(model) if model else store, payload.get("id"))
+            return {"ok": True, "message": PREFERENCE_REMOVED}
         elif action == "download_plan":
             return original_download_plan(store, payload.get("model"))
         elif action == "download_original":

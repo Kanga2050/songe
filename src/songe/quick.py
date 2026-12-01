@@ -35,6 +35,7 @@ from .reading.rules import (  # noqa: F401
     rule_sentence,
     stated_sentence,
 )
+from .redact import redact_secrets
 from .steps import digest
 
 KEY = "prompt_lessons"
@@ -607,14 +608,17 @@ def quick_dream(store, config, now=None, merged=None, kept=None):
                 key=lambda s: s.get("revision") or 0, reverse=True,
             )
             text = tidy(short_of(shorts[0]) if shorts else lesson["text"])
-        pool.append(lesson | {"text": text, "count": len(lesson["signals"])})
+        # A key or password the user pasted is never a note in the prompt
+        # (signals read before Reading redacted them can still hold one).
+        pool.append(lesson | {"text": redact_secrets(text), "count": len(lesson["signals"])})
     for c in merged or []:
         if c.get("joined"):
-            pool.append({"text": c["text"], "signals": c["signals"], "count": len(c["signals"]),
+            pool.append({"text": redact_secrets(c["text"]), "signals": c["signals"], "count": len(c["signals"]),
                          "rule": bool(c.get("rule")), "joined": True})
             continue
         rule = c["text"] if c.get("rule") else user_rule(by_id, c["signals"])
-        text = rule or tidy(c["text"])
+        # Redacted before the cut below, which could leave half a key.
+        text = redact_secrets(rule or tidy(c["text"]))
         pool.append({"text": text[:LESSON_CHARS].rstrip(), "signals": c["signals"],
                      "count": len(c["signals"]), "rule": bool(rule)})
     # The user's own wording wins over any read or tidied text (lessons.edit).

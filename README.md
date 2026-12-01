@@ -2,7 +2,7 @@
   <a href="https://souslabs.ai"><img src="https://souslabs.ai/assets/songe-banner-v1.gif" alt="Songe: a bed on the moon, and the command pip install songe"></a>
 </p>
 
-<h3 align="center">A training engine for your local model, using your idle compute.</h3>
+<h3 align="center">A training engine for your local model, on your own GPU while you are away.</h3>
 
 <p align="center">
   <a href="#-install">Install</a> •
@@ -54,6 +54,7 @@ without one, Songe proxies and records only.
 - **Stays out of the way.** Runs only when your agent is quiet, memory is free
   and the battery is fine, and stops the moment you are back.
 - **Private.** No account, no telemetry, no cloud unless you opt in.
+  Keys and passwords in a conversation are never learned.
 - **Frontier distillation (optional).** `songe distill on` lets the nightly
   Dream learn with a frontier model: through an API you choose, or the Claude
   Code or Codex you are already logged in to. It judges the check and writes
@@ -211,12 +212,18 @@ once, and trains on what fits. See [DESIGN.md](DESIGN.md).
 | `songe models MODEL on\|off` | auto-dream for one model |
 | `songe models MODEL download` | for a GGUF Songe cannot train: download the original weights it names from Hugging Face and train from them (says what, how big and where, then asks; `--yes` skips the question) |
 | `songe sleep` | start a Deep Dream now |
-| `songe undo MODEL` | go back one version |
+| `songe undo MODEL` | go back one version (newer versions stay) |
+| `songe preferences [MODEL]` | the preferences new sessions get; `--remove N` takes one out for good |
 | `songe pause` / `songe resume` | stop and restart learning |
 | `songe distill on\|off\|status\|test` | optional: Frontier distillation, Dreams learn with a cloud model you choose |
 | `songe doctor` | check the setup |
-| `songe forget` | delete recorded conversations (learned versions stay) |
+| `songe forget` | delete recorded conversations and the preferences read from them (learned versions stay) |
 | `songe uninstall` | stop the service and restore your agent settings |
+
+A chat you don't want learned: send the header `X-Songe-Learn: off`, or put
+`#nolearn` in its system prompt or a message. From that request on, the chat
+is answered but not recorded (requests sent before the marker stay recorded;
+`songe forget` deletes them).
 
 <details>
 <summary>What it changes on your machine</summary>

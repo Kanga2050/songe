@@ -188,6 +188,7 @@ def references(base, steps, *, cache=None):
                 "prompt": prompt,
                 "teacher": teacher,
                 "y": y,
+                "sampled_now": fresh,
                 "tools": step.get("tools", []),
                 "tool_step": bool(step.get("action", {}).get("tool_calls")),
             }
@@ -404,7 +405,7 @@ def drift_choice(general, drift_values, drift_refs, config):
     return info["drift_set"], info
 
 
-def measure_row(base, candidate, r, views):
+def measure_row(base, candidate, r, views, *, text=None):
     """One held-out moment for one version: the score against the cycle's
     teacher and the health of the version's own answer."""
     # The prompt is read once for the score and the answer.
@@ -413,9 +414,10 @@ def measure_row(base, candidate, r, views):
         base, candidate, r["prompt"], r["teacher"], r["y"], hindsight=True, views=views,
         state=state,
     )
-    _, text, _ = candidate.sample(
-        r["prompt"], seed=7613, **({} if state is None else {"state": state})
-    )
+    if text is None:
+        _, text, _ = candidate.sample(
+            r["prompt"], seed=7613, **({} if state is None else {"state": state})
+        )
     state = None
     return {
         "kl": kl,
@@ -513,9 +515,16 @@ def evaluate(
     if not rows:
         return drift
     rows = checkpoint.setdefault("rows", [])
+    decode = getattr(candidate, "sample_text", None) if identical else None
     for r in refs[len(rows) :]:
         getattr(candidate, "boundary", candidate.check)()
-        measured = kept(kept_as, "row", r, lambda r=r: measure_row(base, candidate, r, views))
+        # A first Dream's incumbent is the original base: its reference is
+        # already its own sampled answer, if written in this check. Old cached
+        # references may predate runtime/sampling changes and are sampled anew.
+        measured = kept(kept_as, "row", r, lambda r=r: measure_row(
+            base, candidate, r, views,
+            **({"text": decode(r["y"])} if callable(decode) and r.get("sampled_now") else {}),
+        ))
         rows.append({"id": r["id"], "conversation": r["conversation"], "drift": drift, **measured})
         commit()
     return rows

@@ -33,6 +33,13 @@ from .terminal import (
     step,
 )
 from .upgrade import catch_up
+from .wording import (
+    FORGET_CONFIRM,
+    FORGET_DONE,
+    FORGET_HELP,
+    PREFERENCES_HELP,
+    UNDO_HELP,
+)
 
 PROVIDER = NAME
 
@@ -86,9 +93,12 @@ def parser():
     commands.add_parser("doctor", help="Check this installation")
     commands.add_parser("tui", help="Terminal dashboard")
     commands.add_parser("serve", help="Run the service (started automatically)")
-    undo = commands.add_parser("undo", help="Return a model to its previous version")
+    undo = commands.add_parser("undo", help=UNDO_HELP)
     undo.add_argument("model", nargs="?")
     undo.add_argument("--version")
+    preferences = commands.add_parser("preferences", help=PREFERENCES_HELP)
+    preferences.add_argument("model", nargs="?")
+    preferences.add_argument("--remove", type=int, metavar="N")
     current_status = commands.add_parser("status", help="What Songe is doing")
     current_status.add_argument(
         "--training",
@@ -141,9 +151,7 @@ def parser():
     sleep = commands.add_parser("sleep", help="Learn now instead of waiting")
     sleep.add_argument("--now", action="store_true")
     sleep.add_argument("--dry-run", action="store_true")
-    forget = commands.add_parser(
-        "forget", help="Delete recorded conversations (learned versions stay)"
-    )
+    forget = commands.add_parser("forget", help=FORGET_HELP)
     forget.add_argument("--yes", action="store_true")
     uninstall = commands.add_parser(
         "uninstall", help="Remove Songe and restore agent settings"
@@ -1150,11 +1158,11 @@ def main(argv=None):
 
             return cloud_main(args, Store(private_dir(root)))
         elif command == "forget":
-            if confirm("Delete experience and examples?", args.yes):
+            if confirm(FORGET_CONFIRM, args.yes):
                 local.control("forget", confirm=True)
-                result(
-                    f"Conversations deleted · learning paused · {NAME} resume to continue"
-                )
+                result(f"{FORGET_DONE} · {NAME} resume to continue")
+        elif command == "preferences":
+            print_preferences(local, root, args.model, args.remove)
         elif command == "uninstall":
             from . import agents, launchd
 
@@ -1269,6 +1277,40 @@ def main(argv=None):
         error(exc, f"usage  {exc.usage}" if isinstance(exc, UsageError) else None)
         return 1
     return 0
+
+
+def print_preferences(local, root, model, remove):
+    """The preferences new sessions get, per model, numbered; with remove,
+    that one leaves the prompt (and is not added again)."""
+    from rich.text import Text
+
+    from . import quick
+    from .api import ReadOnlyStore
+    from .models.library import model_name
+    from .models.registry import entries, resolve
+    from .wording import PREFERENCE_REMOVED, preference_lines
+
+    store = ReadOnlyStore(root)
+    models = [resolve(store, model)] if model else [r["id"] for r in entries(store)]
+    if remove is not None:
+        if len(models) != 1:
+            raise UsageError(f"{NAME} preferences <model> --remove N")
+        lessons = quick.active(store.scoped(models[0]))
+        if not lessons:
+            raise ValueError(f"No preferences · {model_name(models[0])}")
+        if not 1 <= remove <= len(lessons):
+            raise UsageError(
+                f"{NAME} preferences {model_name(models[0])} --remove 1..{len(lessons)}"
+            )
+        local.control("remove_lesson", model=models[0], id=lessons[remove - 1]["id"])
+        result(PREFERENCE_REMOVED)
+        return
+    output = console()
+    for key in models:
+        for line in preference_lines(model_name(key), quick.active(store.scoped(key))):
+            output.print(Text(line))
+    if any(quick.active(store.scoped(key)) for key in models):
+        output.print(Text(f"remove  {NAME} preferences <model> --remove N", style="dim"))
 
 
 def print_models(models, *, data=None):
