@@ -992,7 +992,7 @@ def run(
         def pass_name(name):
             # r2: how contexts are read (one layout, 4096-token chunks); rows
             # read another way are not comparable, so they are not resumed.
-            return name + "-r2-" + gate_key(heldout + anchors + drift_set)
+            return name + "-r3-preservation-" + gate_key(heldout + anchors + drift_set)
 
         def measured(name, candidate, identical=False, kept_as=None, rows=True):
             name = pass_name(name)
