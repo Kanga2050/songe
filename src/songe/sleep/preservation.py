@@ -100,13 +100,14 @@ def check(rows):
     required so one reply (or its near-duplicate) cannot decide the Night."""
     import math
 
+    from ..wording import PRESERVATION_LOST, PRESERVATION_UNREADABLE
     from .gate import WORSE_Z, Decision
 
     if any(r.get("by") == "unclear" for r in rows):
-        return Decision(False, "Existing-behavior check could not be read")
+        return Decision(False, PRESERVATION_UNREADABLE)
     wins = sum(r["outcome"] == "win" for r in rows)
     losses = [r for r in rows if r["outcome"] == "loss"]
     if (len({r["conversation"] for r in losses}) >= 2
             and len(losses) - wins > WORSE_Z * math.sqrt(len(losses) + wins)):
-        return Decision(False, f"Existing behavior lost: better on {wins}, worse on {len(losses)}")
+        return Decision(False, PRESERVATION_LOST.format(wins=wins, losses=len(losses)))
     return None
