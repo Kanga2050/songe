@@ -23,6 +23,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/sous-labs/songe.svg" alt="License: Apache-2.0"></a>
 </p>
 
+> **New · November 30, 2026 · Frontier distillation.** With Frontier
+> distillation on, Songe can use a frontier model you choose (any OpenAI-compatible API, or your Claude Code or
+> Codex login) to help your local model learn overnight: it writes reference
+> answers for practice and judges whether a new version does what you asked.
+> Off by default; secrets are redacted and spending stops at a nightly budget.
+> Turn it on with `songe distill on` or from the dashboard.
+
 Songe is a training engine for the model you already run locally. It sits
 between your agent and your model server as an OpenAI-compatible proxy and
 records what happened. While the agent is idle, it fine-tunes a LoRA adapter

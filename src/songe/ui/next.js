@@ -396,14 +396,15 @@ function sourcesView(l, text) {
 // stays off for later Dreams) and its wording to edit.
 function deepLessonItem(model, l, pick) {
   if (editing === l.id) return lessonEditor(model, l);
-  const box = pick ? el('input', {type: 'checkbox', 'aria-label': l.label, checked: l.off ? null : ''}) : null;
+  // An imported lesson this model already follows is not trained: no box.
+  const box = pick && !l.already ? el('input', {type: 'checkbox', 'aria-label': l.label, checked: l.off ? null : ''}) : null;
   if (box) box.addEventListener('change', () => control('lesson_off', {model, id: l.id, off: !box.checked}));
   // The whole lesson, clamped to three lines (all of it in the editor), its
   // evidence a muted line under it; the checkbox and Edit at the sides.
-  return el('li', {class: `lesson-row${l.off ? ' off' : ''}`}, box,
+  return el('li', {class: `lesson-row${l.off || l.already ? ' off' : ''}${l.already ? ' already' : ''}`}, box,
     el('div', {class: 'lesson-main'},
       el('span', {class: 'lesson-text', title: l.text}, l.text),
-      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}`)),
+      sourcesView(l, `${evidence(l)}${l.edited ? ` · ${W.lesson_yours}` : ''}${l.off ? ` · ${W.lesson_is_off}` : ''}${l.forgotten ? ` · ${W.lesson_forgotten}` : ''}${l.already ? ` · ${W.lesson_already}` : ''}`)),
     pick ? el('button', {type: 'button', class: 'outline-small lesson-edit-link', onclick: () => startEditing(l)}, W.lesson_edit) : null);
 }
 
@@ -444,6 +445,41 @@ async function setAutoStart(on) {
   if (!r.ok) say(fill(W.control_failed, {error: (await r.json().catch(() => ({}))).error || failed(r)}), true);
   refresh();
 }
+// Lessons the user turned off (not those left out for another reason).
+const offCount = d => d.lessons.filter(l => l.off).length;
+// This model's own lessons, then each imported model's under its name.
+function deepLessonGroups(id, lessons) {
+  const own = lessons.filter(l => !l.from), from = [...new Set(lessons.filter(l => l.from).map(l => l.from))];
+  return [own.map(l => deepLessonItem(id, l, deepPick)),
+    from.map(name => [el('li', {class: 'deep-group'}, fill(W.deep_from, {model: name})),
+      lessons.filter(l => l.from === name).map(l => deepLessonItem(id, l, true))])];
+}
+// Several GPUs: which ones this model's Deep Dreams may use (all by default),
+// and how many it trains on (as few as hold the model).
+function deepGpus(id, g, halt) {
+  if (!g || !g.cards || g.cards.length < 2) return null;
+  const chosen = g.chosen === 'all' ? g.cards.map(c => c.id) : g.chosen;
+  const pick = (card, on) => {
+    halt();
+    const next = g.cards.map(c => c.id).filter(x => x === card ? on : chosen.includes(x));
+    if (!next.length) { say(W.deep_gpus_keep_one, true); render(); return; }
+    control('gpus', {model: id, gpus: next.length === g.cards.length ? 'all' : next});
+  };
+  const n = chosen.length, used = g.uses.length;
+  return el('div', {class: 'deep-gpus'},
+    el('p', {class: 'deep-gpus-title'}, W.deep_gpus_title),
+    el('ul', {}, g.cards.map((c, i) => {
+      const box = el('input', {type: 'checkbox', checked: chosen.includes(c.id) ? '' : null});
+      box.addEventListener('change', e => { e.stopPropagation(); pick(c.id, box.checked); });
+      return el('li', {}, el('label', {}, box, ' ',
+        fill(W.deep_gpu, {n: i, name: c.name, free: c.free_gb ?? '?'})));
+    })),
+    el('p', {class: 'muted deep-gpus-use'}, !used ? W.deep_gpus_unknown
+      : g.fits === false ? fill(W.deep_gpus_4bit, {uses: plural(used, 'gpus')})
+      : n === 1 ? W.deep_gpus_only
+      : used === 1 ? fill(W.deep_gpus_one, {chosen: plural(n, 'gpus')})
+      : fill(W.deep_gpus_split, {uses: used, chosen: plural(n, 'gpus')})));
+}
 function deepPanelView(id, ml) {
   const d = ml?.deep_lessons || {lessons: [], on: 0, unread: 0};
   const halt = () => { if (countdown) { stopCountdown(); render(); } };
@@ -463,13 +499,24 @@ function deepPanelView(id, ml) {
     d.unread ? el('p', {class: 'deep-unread'}, fill(W.deep_unread, {conversations: plural(d.unread, 'conversations')}), ' · ',
       el('button', {type: 'button', class: 'text-action', onclick: e => { e.stopPropagation(); stopCountdown(); control('read', {model: id}); }}, W.deep_read_first),
       el('span', {class: 'muted'}, ` ${W.deep_or_without}`)) : null,
+    // Import Previous Lessons: only when the user's other models have
+    // lessons this one lacks. Imported, they list under their model, ticked,
+    // with the boxes shown so any can be unticked at once.
+    d.importable?.lessons ? el('div', {class: 'deep-import'},
+      el('p', {}, fill(W.deep_import_about, {lessons: plural(d.importable.lessons, 'lessons'),
+        models: d.importable.models.map(m => m.name).join(', ')})),
+      el('button', {type: 'button', class: 'deep-import-button',
+        onclick: e => { e.stopPropagation(); stopCountdown(); control('import_lessons', {model: id}); }}, W.deep_import),
+      el('button', {type: 'button', class: 'text-action deep-import-later',
+        onclick: e => { e.stopPropagation(); stopCountdown(); control('dismiss_import', {model: id}); }}, W.deep_import_later)) : null,
     d.lessons.length
-      ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, d.lessons.map(l => deepLessonItem(id, l, deepPick)))
+      ? el('ul', {class: `deep-lessons${deepPick ? ' picking' : ''}`}, deepLessonGroups(id, d.lessons))
       : el('p', {class: 'empty'}, W.deep_none),
+    deepGpus(id, ml?.gpus, halt),
     start,
     el('div', {class: 'deep-foot'},
       el('button', {type: 'button', class: 'deep-edit', onclick: e => { e.stopPropagation(); stopCountdown(); deepPick = !deepPick; editing = null; render(); }},
-        deepPick ? W.deep_pick_done : fill(W.deep_pick, {off: d.lessons.length - d.on ? fill(W.deep_off_count, {n: d.lessons.length - d.on}) : ''})),
+        deepPick ? W.deep_pick_done : fill(W.deep_pick, {off: offCount(d) ? fill(W.deep_off_count, {n: offCount(d)}) : ''})),
       el('label', {class: 'deep-auto'}, auto, ` ${W.deep_auto_start}`)));
   if (focusPanel) { focusPanel = false; setTimeout(() => dialog.focus(), 0); }
   // A wide dialog over the page; a click on the backdrop closes it.

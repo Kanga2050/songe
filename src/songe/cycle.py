@@ -12,6 +12,7 @@ import re
 
 SIGNAL_TYPES = ("correction", "retry", "approval", "tool_error", "failed_result", "outcome")
 STAGES = ("read", "practice", "train", "check", "result")
+READING_STEPS = {"prompt": "read"}
 # The checks that decide, in order: better on held-out moments; not broken
 # where it already did right (the drift set once it can decide, else the
 # general questions; only the one that gated is shown); answers healthy.
@@ -443,7 +444,9 @@ def stages(current, state, *, read=None, practice=None, train=None, check=None):
         },
         "check": check,
     }
-    at = STAGES.index(current)
+    # A stage this view does not know (a new step named by the scheduler)
+    # shows as the first one rather than failing the whole learning section.
+    at = STAGES.index(current) if current in STAGES else 0
     out = []
     for i, key in enumerate(STAGES):
         if state == "done" or i < at:
@@ -535,7 +538,13 @@ def upcoming(config, store, model, activity, *, every=False):
     """Reading or practice in progress before a night exists."""
     read = read_summary(store)
     practice = practice_summary(store, every)
+    # Reading's own steps, by the stage they belong to: "prompt" is writing
+    # what was read into the prompt (schedule.read_sessions), still Reading.
+    # Live (Qwen3-1.7B): a pressed Deep Dream's "prompt" step failed the
+    # dashboard's learning section with ValueError.
     stage = activity.get("stage", "read")
+    stage = READING_STEPS.get(stage, stage)
+    stage = stage if stage in STAGES else "read"
     with store.connect() as db:
         last = db.execute("SELECT MAX(id) FROM nights").fetchone()[0] or 0
     return {
@@ -710,7 +719,19 @@ def model_learning(config, store, model, activity=None):
         "collecting": collecting(config, store),
         # A pressed Deep Dream between its runs (measuring, then training): its step.
         "deep_waiting": deep_waiting(store, model, current),
+        # The Deep Dream panel's GPU chooser on a machine with several GPUs:
+        # {cards, chosen, uses} (capacity.gpu_choice), else None.
+        "gpus": gpu_choice(config),
     }
+
+
+def gpu_choice(config):
+    from .capacity import gpu_choice as choice
+
+    try:
+        return choice(config)
+    except Exception:  # noqa: BLE001 - the panel is optional; the page must render
+        return None
 
 
 def deep_lessons(store):
@@ -725,7 +746,8 @@ def deep_lessons(store):
 def waiting_of(deep):
     """The Now line's "N waiting for a Deep Dream": the lessons the panel would
     train (not off), labelled as there."""
-    on = [lesson for lesson in deep["lessons"] if not lesson["off"]]
+    on = [lesson for lesson in deep["lessons"]
+          if not lesson["off"] and not lesson.get("forgotten") and not lesson.get("already")]
     return {"total": len(on), "lessons": [{"id": lesson["id"], "text": lesson["label"], "count": lesson["corrections"]}
                                          for lesson in on]}
 

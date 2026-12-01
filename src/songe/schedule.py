@@ -133,8 +133,9 @@ IDLE_TICKS = 5  # an idle service checks this many times less often
 EMPTY_RUN_WAIT_MAX = 1800.0  # a run that did nothing waits at most this long
 
 
-def after_unload(sample, reclaimable):
-    """The memory picture once the agent's model is unloaded (an estimate)."""
+def after_unload(sample, reclaimable, *, process_memory=False):
+    """Estimated memory after unloading. A process RSS estimate frees host
+    memory, and shared Metal memory, but says nothing about discrete VRAM."""
     return replace(
         sample,
         available=sample.available + reclaimable,
@@ -146,6 +147,8 @@ def after_unload(sample, reclaimable):
                     a.memory_free + reclaimable,
                 ),
             )
+            if not process_memory or a.kind == "metal"
+            else a
             for a in sample.vram
         ),
     )
@@ -415,14 +418,26 @@ def memory_waiting(reason):
     return "memory" in text and any(w in text for w in ("wait", "held", "paus"))
 
 
+def memory_wait_kind(reason):
+    """A memory wait without its numbers: "6.1 GB free" becoming "5.7 GB
+    free" is the same wait."""
+    return re.sub(r"\d+(\.\d+)?", "#", reason or "")
+
+
 def note_memory_wait(scheduler, reason):
     """songe.log gets one line when a wait for memory starts and one when it
-    ends, with its length; the status text alone left no trace of them."""
+    ends, with its length; the status text alone left no trace of them. A
+    wait that changes what it waits for gets a line; new numbers do not."""
     since = scheduler.__dict__.get("_memory_wait_since")
     if memory_waiting(reason) and since is None:
         scheduler.__dict__["_memory_wait_since"] = time.monotonic()
+        scheduler.__dict__["_memory_wait_kind"] = memory_wait_kind(reason)
         logger.info("memory_wait %s", reason)
-    elif not memory_waiting(reason) and since is not None:
+    elif memory_waiting(reason):
+        if memory_wait_kind(reason) != scheduler.__dict__.get("_memory_wait_kind"):
+            scheduler.__dict__["_memory_wait_kind"] = memory_wait_kind(reason)
+            logger.info("memory_wait_changed %s", reason)
+    elif since is not None:
         scheduler.__dict__["_memory_wait_since"] = None
         minutes = (time.monotonic() - since) / 60
         logger.info("memory_wait_over after %.1f min: %s", minutes, reason)
@@ -698,8 +713,10 @@ class Scheduler:
         return self._enough_cached
 
     def memory_wait(self, config, store, before, reclaimable, *, retrying=False):
-        """Why training would not fit even with the agent's model unloaded,
-        or None when it would."""
+        """Why training must wait, or None to proceed to actual admission.
+
+        An owned serving process may reserve far more VRAM than its RSS:
+        when the estimate fails, park it and measure before deciding."""
         from .sleep.calibration_state import smallest_pending
         from .sleep.sizing import choose_size, free_needed, waiting_reason
 
@@ -713,7 +730,13 @@ class Scheduler:
                 or size.get("max_teacher_sequence", float("inf")) >= shortest
             )
 
-        size = choose_size(config, calibration, after_unload(before, reclaimable), history)
+        owned = getattr(self.upstream, "owns_server", lambda: False)()
+        estimated = (
+            after_unload(before, reclaimable, process_memory=True)
+            if owned
+            else after_unload(before, reclaimable)
+        )
+        size = choose_size(config, calibration, estimated, history)
         if not retrying and fits(size):
             return None
         if size and not fits(size):
@@ -726,6 +749,10 @@ class Scheduler:
                 store.set("calibration", asked)
                 self.last_fit = None
                 return "Measuring memory for longer conversations"
+        if owned and not retrying and time.monotonic() >= self.unload_retry_at:
+            # The idle/in-flight checks, parking journal, fresh snapshot and
+            # restore-on-failure in tick still apply. Never invent free VRAM.
+            return None
         needed = free_needed(config, calibration, before, history, fits)
         self.last_fit = (before, needed)  # for note_fit_wait
         return waiting_reason(before, history, needed)
@@ -1112,7 +1139,7 @@ class Scheduler:
             or growing
         )
         needs_sizing = not upgrade_calibration and not exporting
-        self.reason = reason(
+        gate = reason(
             replace(self.config, calibration_available=True)
             if not needs_sizing
             else self.config,
@@ -1126,8 +1153,15 @@ class Scheduler:
             adaptive=measured or not needs_sizing,
             expected_seconds=seconds,
         )
+        # Passing these checks says nothing yet about memory for training,
+        # checked below: an open wait for memory stays the reason until that
+        # check ends it. Live (Qwen3-4B, memory short): the status went "Will
+        # sleep when idle" and back to the wait on every 5 s tick, 383 log
+        # lines in 16 min.
+        if gate != "Will sleep when idle" or not memory_waiting(self.reason):
+            self.reason = gate
         if (
-            self.reason != "Will sleep when idle"
+            gate != "Will sleep when idle"
             or any(self.in_flight.values())
             or self.state == "ready"
         ):
@@ -1198,9 +1232,9 @@ class Scheduler:
                 if self.store.get("unloads_model") != unloads:
                     self.store.set("unloads_model", unloads)
                 if unloads and needs_sizing:
-                    # Unload the agent's model only when that makes training
-                    # fit. Otherwise every tick would unload it, find no room
-                    # and load it again.
+                    # Admit by estimate when possible. For our own server,
+                    # a missing device estimate needs a parked snapshot;
+                    # an insufficient real snapshot backs off below.
                     wait = self.memory_wait(
                         self.config,
                         self.store,
@@ -1215,6 +1249,8 @@ class Scheduler:
                         if self.last_fit:
                             self.note_fit_wait(*self.last_fit)
                         return
+                if memory_waiting(self.reason):
+                    self.reason = gate  # it fits now: the wait is over
                 if unloads:
                     wait = park_wait(
                         gap_history(
@@ -2534,7 +2570,16 @@ class ModelScheduler(Scheduler):
         global_binding = self.installation_config.upstream in {"llamacpp", "mlx"}
         on_request = self.installation_config.upstream in {"lmstudio", "ollama"}
         parked_ids = {p["identifier"] for p in parked}
-        target = self.serving_model or self.installation_store.get("primary_model")
+        from .models.registry import configured
+
+        # At start nothing is served yet: the model config.toml names, not
+        # the primary learner (live: config.toml edited from Qwen3-4B to
+        # Qwen3-1.7B, and the owned server started the 4B again).
+        target = (
+            self.serving_model
+            or configured(self.installation_config, self.installation_store)
+            or self.installation_store.get("primary_model")
+        )
         for model in entries(self.installation_store):
             scoped = self.installation_store.scoped(model["id"])
             version = scoped.version()
@@ -3181,15 +3226,31 @@ class ModelScheduler(Scheduler):
                 if loaded is not None and identifier not in loaded:
                     continue  # Waits for its own model (code model_server).
                 per_signal = self.config_for(row["id"]).practice_per_signal
-                unread = await asyncio.to_thread(reading.pending, learner, 1)
+                waiting = await asyncio.to_thread(reading.pending, learner)
+                # A conversation whose answers could not be read stays unread
+                # (reading.read) and is not cached: asked again on every tick
+                # it set off a read of its own, for the same unreadable answer.
+                # Live (Qwen3-1.7B, a pressed Deep Dream waiting): one call
+                # every 6 s for 32 min. Read again when it grows, when another
+                # conversation is read, or by another version of the model.
+                known, unreadable = self.__dict__.setdefault("unreadable", {}).get(row["id"], (None, set()))
+                if known != identifier:
+                    unreadable = set()
+                unread = [(s, ids) for s, ids in waiting if (s, max(ids)) not in unreadable]
                 # No practice a quantized base could never train on (#257):
                 # it failed at calibration after it. A press says why.
                 untrainable = practice and bool(
                     await asyncio.to_thread(self.missing_packages, row["id"]))
                 if untrainable:
                     logger.warning("practice_skipped %s: missing packages", row["id"])
-                wants_practice = practice and not untrainable and await asyncio.to_thread(
-                    practice_store.wanted, learner, per_signal
+                # Imported lessons still to check count too: an import copies
+                # their scenes, so nothing is left to write, yet the check
+                # (inherit.check_imported, below) must run before they train.
+                from .inherit import to_check
+
+                wants_practice = practice and not untrainable and bool(
+                    await asyncio.to_thread(practice_store.wanted, learner, per_signal)
+                    or await asyncio.to_thread(to_check, learner)
                 )
                 if not unread and not wants_practice:
                     if quick:
@@ -3216,7 +3277,7 @@ class ModelScheduler(Scheduler):
                     "kind": "quick" if quick else "deep" if practice else "read",
                     # For the Quick view: conversations read of those waiting,
                     # within the reading budget, and the measured pace.
-                    "total": len(await asyncio.to_thread(reading.pending, learner)),
+                    "total": len(waiting),
                     "done": 0,
                     "budget": seconds,
                     "read_seconds": 0.0,
@@ -3229,6 +3290,7 @@ class ModelScheduler(Scheduler):
                 async def read_then_write(
                     learner=learner, reader=reader, per_signal=per_signal,
                     activity=activity, model=row["id"], untrainable=untrainable,
+                    identifier=identifier, waiting=waiting, unreadable=unreadable,
                 ):
                     last = [time.monotonic()]
 
@@ -3255,6 +3317,10 @@ class ModelScheduler(Scheduler):
                         learner, reader, newest=True, seconds=seconds,
                         on_session=counted, on_start=starting,
                     )
+                    failed = set(getattr(reader, "failed_sessions", None) or [])
+                    still = {(s, max(ids)) for s, ids in await asyncio.to_thread(reading.pending, learner)}
+                    self.unreadable[model] = (identifier, still & (
+                        unreadable | {(s, max(ids)) for s, ids in waiting if s in failed}))
                     activity["stage"] = "prompt"
                     reader.log_stats("read")
                     if read:
@@ -3303,7 +3369,12 @@ class ModelScheduler(Scheduler):
                                                       "error": "unreadable", "failed": len(failed)})
                     written = 0
                     if practice and not untrainable:
+                        # Imported lessons this model already follows are
+                        # found first, so no practice is written for them.
+                        from .inherit import check_imported
+
                         activity["stage"] = "practice"
+                        await check_imported(learner, reader)
                         written = await practice_store.write(learner, reader, per_signal)
                         self.practice_failures, self.practice_failing_since = 0, None
                         reader.log_stats("practice")

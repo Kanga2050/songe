@@ -93,9 +93,13 @@ def lesson_signals(store, *, with_off=False):
     """The signals Deep Dream practises (lesson_pool) with the user's choices
     (lessons.grouped): a lesson's wording is the user's when they edited it,
     and a lesson the user turned off is left out (with_off: kept)."""
-    from .. import lessons
+    from .. import inherit, lessons
 
-    return [s for group, off in lessons.grouped(store, lesson_pool(store)) if with_off or not off for s in group]
+    # An imported lesson this model already follows (inherit.check_imported)
+    # is not practised either, while it is only the other model's.
+    known = inherit.already_known(store)
+    return [s for group, off in lessons.grouped(store, lesson_pool(store))
+            if (with_off or not off) and not all(m["id"] in known for m in group) for s in group]
 
 
 def cluster_of(store):

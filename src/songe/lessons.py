@@ -81,20 +81,25 @@ def grouped(store, signals, have=None):
     return out
 
 
-def lesson_groups(store, have=None):
+def lesson_groups(store, have=None, *, trained=False):
     """[(cluster, off)] of every lesson the user can see and choose: those a
     Deep Dream would practise (not trained by an adopted version yet), then
     any other lesson the user turned off (a prompt lesson whose signals a
     Deep Dream does not practise), so an off lesson can always be turned on
-    again where it was turned off."""
+    again where it was turned off. trained: also the lessons an adopted
+    version already learned (what another model can import, inherit.py)."""
     from .practice import store as practice
 
-    trained = set(store.get("trained_signals") or []) | set(store.get("absorbed_signals") or [])
+    trained = set() if trained else (
+        set(store.get("trained_signals") or []) | set(store.get("absorbed_signals") or []))
     groups = grouped(store, [s for s in practice.lesson_pool(store) if s["id"] not in trained], have)
     listed = {s["id"] for group, _ in groups for s in group}
     off = off_ids(store)
-    rest = [s for s in reading.signals(store) if s["id"] in off and s["id"] not in listed and s.get("lesson")]
-    return groups + [(group, True) for group, _ in grouped(store, rest, have)]
+    # Imported lessons kept through `songe forget` (inherit.py) are listed
+    # too, on or off: practice cannot be built without their conversations.
+    rest = [s for s in reading.signals(store)
+            if (s["id"] in off or s.get("forgotten")) and s["id"] not in listed and s.get("lesson")]
+    return groups + grouped(store, rest, have)
 
 
 SOURCES = 6  # corrections shown per lesson, newest first
@@ -176,29 +181,57 @@ def deep_lessons(store):
     """What a Deep Dream would practise and train, for the Dream panel and the
     lesson list, off ones included and marked, the user's wording applied.
     {"lessons": [{id, text, label, corrections, conversations, off, edited,
-    scenes, sources}], "on": n, "unread": conversations not read yet}."""
+    scenes, sources, from, already}], "on": n, "unread": conversations not
+    read yet,
+    "importable": inherit.offer}."""
+    have = kept_scenes(store)
+    from . import inherit
+
+    known = inherit.already_known(store)
+    lessons = [entry(store, group, off, have) | {"already": all(s["id"] in known for s in group)}
+               for group, off in lesson_groups(store, have)]
+    lessons.sort(key=lambda lesson: (lesson["off"] or lesson["forgotten"], lesson["already"], -lesson["corrections"]))
+    unread = len(reading.pending(store))
+    on = [lesson for lesson in lessons if not (lesson["off"] or lesson["forgotten"] or lesson["already"])]
+    return {"lessons": lessons, "on": len(on), "unread": unread, "importable": inherit.offer(store)}
+
+
+def kept_scenes(store):
+    """{signal id: kept practice scenes} of this learner."""
     with store.connect() as db:
-        have = dict(db.execute(
+        return dict(db.execute(
             "SELECT signal_id, COUNT(*) FROM practice WHERE model_id=? AND kept=1 GROUP BY signal_id",
             (store.model_id,),
         ).fetchall())
-    lessons = []
-    for group, off in lesson_groups(store, have):
-        first = group[0]
-        lessons.append({
-            "id": first["id"],
-            "text": first["lesson"],
-            "label": label(first["lesson"]),
-            "corrections": len(group),
-            "conversations": len({s.get("session") for s in group}),
-            "off": off,
-            "edited": any(s.get("edited") for s in group),
-            "scenes": sum(have.get(s["id"], 0) for s in group),
-            "sources": sources(store, group),
-        })
-    lessons.sort(key=lambda lesson: (lesson["off"], -lesson["corrections"]))
-    unread = len(reading.pending(store))
-    return {"lessons": lessons, "on": sum(1 for lesson in lessons if not lesson["off"]), "unread": unread}
+
+
+def entry(store, group, off, have):
+    """One lesson of the panel: a cluster with the user's choices applied.
+    `from`: the model it was imported from (inherit.py), else None."""
+    first = group[0]
+    inherited = next((s["inherited_from"] for s in group if s.get("inherited_from")), None)
+    return {
+        "id": first["id"],
+        "text": first["lesson"],
+        "label": label(first["lesson"]),
+        "corrections": len(group),
+        "conversations": len({s.get("session") for s in group}),
+        "off": off,
+        "edited": any(s.get("edited") for s in group),
+        "scenes": sum(have.get(s["id"], 0) for s in group),
+        "sources": sources(store, group),
+        "from": inherited and model_label(inherited),
+        # Kept through `songe forget`: its conversations are gone, so it
+        # cannot be practised (only a preference can still go in the prompt).
+        "forgotten": all(s.get("forgotten") for s in group),
+    }
+
+
+def model_label(model):
+    """A model's name as `songe models` shows it."""
+    from .models.library import model_name
+
+    return model_name(model) if model else "your earlier model"
 
 
 def members(store, lesson_id):
