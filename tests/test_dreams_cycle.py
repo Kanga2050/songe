@@ -1186,7 +1186,7 @@ def test_measuring_that_reaches_the_machine_s_edge_is_not_a_memory_strike(store)
     from songe.schedule import ModelScheduler
 
     learner = store.scoped("m")
-    fake = SimpleNamespace(installation_store=store, store=learner, config_for=lambda m: Config())
+    fake = SimpleNamespace(installation_store=store, store=learner, config_for=lambda m: Config(response_tokens=128))
     learner.set("calibration", {"rows": [{"sequence": 256, "response_tokens": 128},
                                          {"sequence": 512, "response_tokens": 128}]})
     launch = {"model": "m", "requested": True, "nights": 0, "at": _time.time() - 1}
