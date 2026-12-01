@@ -71,7 +71,7 @@ def test_cached_rows_are_not_resampled_and_batch_fallback_samples_only_missing_r
     again = references(model, steps, cache=cache)
     assert calls == [["1", "2", "3"]] and singles == [7613]
     assert [r["y"] for r in first] == [[11], [12], [13], [14]]
-    assert all(r["sampled_now"] for r in first)
+    assert [r["sampled_now"] for r in first] == [False, True, True, True]
     assert not any(r["sampled_now"] for r in again)
     assert [{k: v for k, v in r.items() if k != "sampled_now"} for r in again] == [
         {k: v for k, v in r.items() if k != "sampled_now"} for r in first
