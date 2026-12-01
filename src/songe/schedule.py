@@ -99,8 +99,9 @@ IDLE_TICKS = 5  # an idle service checks this many times less often
 EMPTY_RUN_WAIT_MAX = 1800.0  # a run that did nothing waits at most this long
 
 
-def after_unload(sample, reclaimable):
-    """The memory picture once the agent's model is unloaded (an estimate)."""
+def after_unload(sample, reclaimable, *, process_memory=False):
+    """Estimated memory after unloading. A process RSS estimate frees host
+    memory, and shared Metal memory, but says nothing about discrete VRAM."""
     return replace(
         sample,
         available=sample.available + reclaimable,
@@ -112,6 +113,8 @@ def after_unload(sample, reclaimable):
                     a.memory_free + reclaimable,
                 ),
             )
+            if not process_memory or a.kind == "metal"
+            else a
             for a in sample.vram
         ),
     )
@@ -682,8 +685,10 @@ class Scheduler:
         return self._enough_cached
 
     def memory_wait(self, config, store, before, reclaimable, *, retrying=False):
-        """Why training would not fit even with the agent's model unloaded,
-        or None when it would."""
+        """Why training must wait, or None to proceed to actual admission.
+
+        An owned serving process may reserve far more VRAM than its RSS:
+        when the estimate fails, park it and measure before deciding."""
         from .sleep.calibration_state import smallest_pending
         from .sleep.sizing import choose_size, free_needed, waiting_reason
 
@@ -697,7 +702,13 @@ class Scheduler:
                 or size.get("max_teacher_sequence", float("inf")) >= shortest
             )
 
-        size = choose_size(config, calibration, after_unload(before, reclaimable), history)
+        owned = getattr(self.upstream, "owns_server", lambda: False)()
+        estimated = (
+            after_unload(before, reclaimable, process_memory=True)
+            if owned
+            else after_unload(before, reclaimable)
+        )
+        size = choose_size(config, calibration, estimated, history)
         if not retrying and fits(size):
             return None
         if size and not fits(size):
@@ -710,6 +721,10 @@ class Scheduler:
                 store.set("calibration", asked)
                 self.last_fit = None
                 return "Measuring memory for longer conversations"
+        if owned and not retrying and time.monotonic() >= self.unload_retry_at:
+            # The idle/in-flight checks, parking journal, fresh snapshot and
+            # restore-on-failure in tick still apply. Never invent free VRAM.
+            return None
         needed = free_needed(config, calibration, before, history, fits)
         self.last_fit = (before, needed)  # for note_fit_wait
         return waiting_reason(before, history, needed)
@@ -1098,9 +1113,9 @@ class Scheduler:
                 if self.store.get("unloads_model") != unloads:
                     self.store.set("unloads_model", unloads)
                 if unloads and needs_sizing:
-                    # Unload the agent's model only when that makes training
-                    # fit. Otherwise every tick would unload it, find no room
-                    # and load it again.
+                    # Admit by estimate when possible. For our own server,
+                    # a missing device estimate needs a parked snapshot;
+                    # an insufficient real snapshot backs off below.
                     wait = self.memory_wait(
                         self.config,
                         self.store,
