@@ -517,6 +517,9 @@ async def write_round(store, reader, todo, lessons, deadline, *, target_failures
     for signal, variants in todo:
         if past(deadline):
             return done, True
+        if target_failures:
+            # Check a small batch before asking again with its outcomes.
+            variants = variants[:AT_ONCE]
         request, items = await asyncio.to_thread(source, store, signal)
         if not request:
             continue
