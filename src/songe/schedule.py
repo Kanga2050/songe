@@ -2548,6 +2548,26 @@ class ModelScheduler(Scheduler):
         missing = await asyncio.to_thread(self.missing_packages, model)
         return missing or await self.training_wait(model)
 
+    def repeat_has_no_work(self, model):
+        """Reading has finished and an adopted Dream has nothing left to train.
+
+        Calibration growth alone is not work: don't park the serving model to
+        measure a repeat Night which cannot train anything.
+        """
+        from .practice.pool import untrained
+        from .reading.store import pending
+
+        config, learner = self.config_for(model), self.installation_store.scoped(model)
+        nights = learner.nights()
+        return (
+            config.learning == "dreams"
+            and any(n["status"] == "accepted" for n in nights)
+            and not any(n["status"] in {"interrupted", "running", "ready"} for n in nights)
+            and not pending(learner)
+            and not untrained(learner)
+            and not rebuild_pending(config, learner)
+        )
+
     def end_press_elsewhere(self, chosen):
         """A pressed Deep Dream whose model has nothing it can start now (the
         model chosen next is another, or none) ends here with a note saying
@@ -2571,11 +2591,7 @@ class ModelScheduler(Scheduler):
         self.installation_store.set("requested_sleep", False)
         reason = "training"
         if rows and rows[0]["support"] == "trainable" and self.config_for(asked).learning == "dreams":
-            from .practice.pool import untrained
-            from .reading.store import pending
-
-            if (any(n["status"] == "accepted" for n in learner.nights())
-                    and not untrained(learner) and not pending(learner)):
+            if self.repeat_has_no_work(asked):
                 reason = "nothing_new"
         learner.set("dream_stopped", {"kind": "deep", "at": time.time(), "reason": reason,
                                       "detail": why or "nothing to train yet", "kept": counts(learner)["kept"]})
@@ -3806,6 +3822,12 @@ class ModelScheduler(Scheduler):
                     )
                 except (OSError, ValueError, KeyError) as exc:
                     logger.warning("verdict_recheck_failed %s: %s", row["id"], exc)
+        if requested and asked and await asyncio.to_thread(self.repeat_has_no_work, asked):
+            # After reading/practice, before next_model can select calibration
+            # growth and park the server. A rebuild or unfinished Night still
+            # goes through the normal planner.
+            await asyncio.to_thread(self.end_press_elsewhere, None)
+            return
         under_way = any(
             n["status"] in {"interrupted", "running", "ready"}
             for row in registry.entries(self.installation_store)
