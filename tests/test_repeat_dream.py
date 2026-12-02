@@ -3,6 +3,8 @@
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from songe.models import registry
 from songe.practice.pool import practice_steps, untrained
 from songe.schedule import ModelScheduler
@@ -10,8 +12,9 @@ from songe.steps import revision_id
 from tests.test_dreams_cycle import add_practice
 
 
-async def test_repeat_dream_finishes_after_calibration_with_no_untrained_scenes(
-    config, store, monkeypatch,
+@pytest.mark.parametrize("growth", [False, True])
+async def test_repeat_dream_finishes_before_calibration_with_no_untrained_scenes(
+    config, store, monkeypatch, growth,
 ):
     config.learning = "dreams"
     config.calibration_available = True
@@ -40,7 +43,12 @@ async def test_repeat_dream_finishes_after_calibration_with_no_untrained_scenes(
     for name in ("sync_served_contexts", "tidy_recordings", "review_replies",
                  "read_sessions", "discover_models"):
         monkeypatch.setattr(scheduler, name, no_background_work)
-    monkeypatch.setattr("songe.sleep.calibration_state.needs_growth", lambda *a: False)
+    monkeypatch.setattr("songe.sleep.calibration_state.needs_growth", lambda *a: growth)
+
+    async def must_not_select_or_park():
+        pytest.fail("An empty repeat Night reached calibration/model selection")
+
+    monkeypatch.setattr(scheduler, "next_model", must_not_select_or_park)
     await scheduler.tick()
 
     assert store.get("requested_sleep") is False
@@ -53,3 +61,15 @@ async def test_repeat_dream_finishes_after_calibration_with_no_untrained_scenes(
     assert scheduler.process is None
     assert len(learner.nights()) == 1
     assert untrained(learner) == []  # Never force retraining to make it finish.
+
+    # Fresh practice, a requested rebuild, or a Night still under way must not
+    # be mistaken for a completed repeat, even with the same trained pool.
+    revisions = learner.get("practice_revisions")
+    learner.set("practice_revisions", {})
+    assert not scheduler.repeat_has_no_work(model)
+    learner.set("practice_revisions", revisions)
+    learner.set("deep_rebuild_requested", True)
+    assert not scheduler.repeat_has_no_work(model)
+    learner.set("deep_rebuild_requested", False)
+    learner.night(None, status="interrupted", record={})
+    assert not scheduler.repeat_has_no_work(model)
