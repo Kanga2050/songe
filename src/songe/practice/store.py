@@ -582,6 +582,14 @@ async def write_round(store, reader, todo, lessons, deadline, cloud_state, *, ta
             from .feedback import guidance
 
             focus = await asyncio.to_thread(guidance, store, signal, request, await asyncio.to_thread(answered, store, signal))
+        if verify_errors:
+            from . import reply_cases
+
+            if reply_cases.eligible(request, typed):
+                done += await reply_cases.write(store, reader, signal, variants, request, items, lessons, focus)
+                if past(deadline):
+                    return done, True
+                continue
         texts = None
         if plain:
             for wait in (*RETRY_WAITS, None):
