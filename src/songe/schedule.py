@@ -2450,8 +2450,10 @@ class ModelScheduler(Scheduler):
         reason = "training"
         if rows and rows[0]["support"] == "trainable" and self.config_for(asked).learning == "dreams":
             from .practice.pool import untrained
+            from .reading.store import pending
 
-            if not untrained(learner):
+            if (any(n["status"] == "accepted" for n in learner.nights())
+                    and not untrained(learner) and not pending(learner)):
                 reason = "nothing_new"
         learner.set("dream_stopped", {"kind": "deep", "at": time.time(), "reason": reason,
                                       "detail": why or "nothing to train yet", "kept": counts(learner)["kept"]})
