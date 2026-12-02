@@ -35,6 +35,7 @@ async def probe(args):
     # Only the disposable copy is cleared; original recordings stay untouched.
     with store.connect() as db:
         db.execute("DELETE FROM practice WHERE model_id=?", (store.model_id,))
+        db.execute("DELETE FROM reading_cache")
     reader = Reader(store, args.url, args.model, server=args.server)
     try:
         if not await notes.prepare(store, reader):
@@ -61,6 +62,8 @@ async def probe(args):
                 (args.output / "candidates.json").write_text(json.dumps(practice.practice(store), indent=2), encoding="utf-8")
                 if not n or stopped:
                     break
+            rows = [r for r in practice.practice(store) if r["signal_id"] == signal["id"]]
+            (args.output / "candidates.json").write_text(json.dumps(practice.practice(store), indent=2), encoding="utf-8")
             reports.append({"signal": signal["id"], "written": len(rows), "checked_unique": unique(rows),
                             "seconds": time.monotonic() - start, "audit_required": True, "training_calls": 0})
         (args.output / "report.json").write_text(json.dumps(reports, indent=2), encoding="utf-8")
