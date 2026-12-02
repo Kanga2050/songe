@@ -416,6 +416,8 @@ async def like_messages(reader, request, count, answer="", written=(), *, focus=
                 if missing else
                 "In EVERY message, the question is fully answerable from the excerpt. Include all facts needed to answer."
             )
+            if focus:
+                coverage = "Choose the evidence and question using the private failure evidence below."
             prompt = P.CONTEXT_LIKE.format(asked=said, count=n, coverage=coverage)
         else:
             prompt = (
