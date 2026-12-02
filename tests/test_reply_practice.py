@@ -39,6 +39,8 @@ def test_rewritten_inbox_must_bind_the_existing_read_ids():
     assert not binding_problems(render(request, "shipment update?", ["m1 | supplier", "New body"]))
     assert binding_problems(render(request, "shipment update?", ["p1 | supplier", "New body"]))
     assert binding_problems(render(request, "shipment update?", ["m10 | supplier", "New body"]))
+    assert binding_problems(render(request, "shipment update?", ["p1 | supplier | mentions m1", "New body"]))
+    assert not binding_problems(render(request, "shipment update?", ['[{"id":"m1","subject":"shipment"}]', "New body"]))
 
 
 def test_reply_batches_have_distinct_cache_keys_and_duplicate_full_states_fail(store, monkeypatch):
