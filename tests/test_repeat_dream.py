@@ -73,3 +73,42 @@ async def test_repeat_dream_finishes_before_calibration_with_no_untrained_scenes
     learner.set("deep_rebuild_requested", False)
     learner.night(None, status="interrupted", record={})
     assert not scheduler.repeat_has_no_work(model)
+
+
+async def test_a_press_that_ends_elsewhere_still_respects_a_recent_cancel(config, store, monkeypatch):
+    """A press for a model with nothing to start ends with its note; another
+    model then starts only as it would unpressed, and an unpressed Deep Dream
+    waits a full quiet period after a Cancel (deep_quiet), not just after the
+    agent's last request."""
+    config.learning = "dreams"
+    config.calibration_available = True
+    registry.migrate(config, store)
+    registry.observe(config, store, "pressed")
+    registry.observe(config, store, "other")
+    registry.support(store, "other", "trainable")
+    store.set("requested_model", "pressed")
+    store.set("requested_sleep", True)
+    scheduler = ModelScheduler(config, store, SimpleNamespace())
+    now = time.monotonic()
+    scheduler.last_traffic = now - config.deep_quiet_seconds - 100
+    scheduler.deep_cancelled_at = now  # The user just cancelled a Dream.
+    scheduler.verdicts_rechecked = True
+
+    async def no_background_work(*args, **kwargs):
+        return 0
+
+    for name in ("sync_served_contexts", "tidy_recordings", "review_replies",
+                 "read_sessions", "discover_models"):
+        monkeypatch.setattr(scheduler, name, no_background_work)
+
+    async def other():
+        return "other"
+
+    monkeypatch.setattr(scheduler, "next_model", other)
+    await scheduler.tick()
+
+    assert store.get("requested_sleep") is False  # The press ended here...
+    assert store.scoped("pressed").get("dream_stopped")
+    # ...and "other" did not start straight after the Cancel.
+    assert scheduler.reason == "Waiting for a long quiet period"
+    assert scheduler.process is None

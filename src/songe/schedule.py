@@ -3838,7 +3838,7 @@ class ModelScheduler(Scheduler):
             # The press was for a model with nothing to start: it ended with
             # its note. Another model starts only as it would unpressed.
             requested = False
-            deep = quiet >= self.installation_config.deep_quiet_seconds
+            deep = self.deep_quiet() >= self.installation_config.deep_quiet_seconds
         if model is not None and not deep and not under_way:
             # A new Deep Dream starts only in a long quiet period, or when
             # asked; one under way resumes in any pause.
