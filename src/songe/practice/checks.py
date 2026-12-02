@@ -307,8 +307,8 @@ async def changes(row, signal, reader, *, agent=False):
     # became "ensure all explanatory text is complete").
     guide = clip(signal.get("text") or "", 400).strip() or signal["lesson"]
     limit = AGENT_SHOWN if agent else 1500  # a whole file written, not its first lines
-    # The source and current question are both evidence. Clipping the first
-    # user turn to 600 characters hid the question behind longer excerpts.
+    # Keep the source and current question together. A clipped first user
+    # turn loses middle source facts and leaves agent tool results out.
     request = json.dumps(context or row["messages"], ensure_ascii=False)
     if len(request) > 24000:
         return False, why | {"changes": "context too long to judge"}, taught
