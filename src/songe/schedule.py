@@ -2447,7 +2447,13 @@ class ModelScheduler(Scheduler):
         why = experience_wait(self.installation_config, self.installation_store, rows) if rows else ""
         self.installation_store.set("requested_model", None)
         self.installation_store.set("requested_sleep", False)
-        learner.set("dream_stopped", {"kind": "deep", "at": time.time(), "reason": "training",
+        reason = "training"
+        if rows and rows[0]["support"] == "trainable" and self.config_for(asked).learning == "dreams":
+            from .practice.pool import untrained
+
+            if not untrained(learner):
+                reason = "nothing_new"
+        learner.set("dream_stopped", {"kind": "deep", "at": time.time(), "reason": reason,
                                       "detail": why or "nothing to train yet", "kept": counts(learner)["kept"]})
         logger.warning("deep_dream_stopped %s: %s", asked, why)
         return True
