@@ -529,4 +529,8 @@ def training_fingerprint(config):
         settings.pop("retention_weight", None)
     if not config.contrast_kl_only:
         settings.pop("contrast_kl_only", None)
+    if config.learning == "dreams":
+        # Older frozen snapshots may include raw feedback that typed
+        # interpretation now excludes. Rebuild the pool before resuming.
+        settings["practice_admission_version"] = 1
     return digest(settings)
