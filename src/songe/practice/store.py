@@ -347,11 +347,11 @@ async def write_one(store, reader, signal, variant, request, items, lessons, wor
             # its steps on the way are context for that step (practice/walk).
             messages, problems, ws = build_scene(scene, frame)
             later, actions, end = (
-                await walk(reader, scene, P.teacher_note(signal), frame, messages, ws)
+                await walk(reader, scene, "" if signal.get("verify_errors") else P.teacher_note(signal), frame, messages, ws)
                 if not problems else ([], [], "not built")
             )
             row.update(messages=messages, tools=frame["tools"], problems=problems, final_files=ws.files,
-                       walk={"end": end, "actions": actions}, **walked(later))
+                       walk={"end": end, "actions": actions, "incumbent": bool(signal.get("verify_errors"))}, **walked(later))
         else:
             messages, problems, files, later = build_path(scene, frame)
             row.update(messages=messages, tools=frame["tools"], problems=problems, final_files=files,
@@ -516,7 +516,7 @@ def written_requests(store, signal_id, replacing=()):
     return [text for text, variant in rows if isinstance(text, str) and variant not in replacing]
 
 
-async def write(store, reader, per_signal, *, limit=None, kept=0, most=0, contrast=0, seconds=None, target_failures=False):
+async def write(store, reader, per_signal, *, limit=None, kept=0, most=0, contrast=0, seconds=None, target_failures=False, verify_errors=False):
     """Write missing scenes until done, the user returns or `seconds` pass.
     With kept, rounds go on while a lesson is short of kept scenes (wanted);
     then each lesson's contrast scenes. Returns how many scenes were written
@@ -538,7 +538,7 @@ async def write(store, reader, per_signal, *, limit=None, kept=0, most=0, contra
         if not todo:
             break
         n, stopped = await write_round(store, reader, todo[:limit] if limit else todo, lessons, deadline, cloud_state,
-                                       target_failures=target_failures)
+                                       target_failures=target_failures, verify_errors=verify_errors)
         done += n
         if stopped:
             return done
@@ -553,7 +553,7 @@ def past(deadline):
     return deadline is not None and time.monotonic() > deadline
 
 
-async def write_round(store, reader, todo, lessons, deadline, cloud_state, *, target_failures=False):
+async def write_round(store, reader, todo, lessons, deadline, cloud_state, *, target_failures=False, verify_errors=False):
     """One round of scenes: (how many were written, stopped early)."""
     from ..reading.extract import workdir_of
     from . import sfd
@@ -561,6 +561,13 @@ async def write_round(store, reader, todo, lessons, deadline, cloud_state, *, ta
     done = 0
     failed, last = 0, None
     for signal, variants in todo:
+        if verify_errors:
+            from .. import notes
+
+            typed = (store.get(notes.KEY) or {}).get(signal["id"]) or {}
+            if typed.get("kind") not in notes.KINDS:
+                continue
+            signal = signal | {"verify_errors": True, "lesson": typed["text"], "scope": typed["scope"]}
         if past(deadline):
             return done, True
         request, items = await asyncio.to_thread(source, store, signal)
