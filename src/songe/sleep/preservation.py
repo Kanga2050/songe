@@ -27,8 +27,8 @@ def sessions(store):
 
 def cited_source(step):
     """Prefer references actually present in both source context and reply."""
-    source = "\n".join(m.get("content") or "" for m in step.get("context", [])
-                       if m.get("role") in {"user", "system", "developer", "tool"})
+    source = next((m.get("content") or "" for m in reversed(step.get("context", []))
+                   if m.get("role") == "user"), "")
     titles = re.findall(r"\[\[([^]\n]+)\]\]", source)
     answer = step["teacher_answer"]["content"].casefold()
     return any(title.strip().casefold() in answer for title in titles if title.strip())

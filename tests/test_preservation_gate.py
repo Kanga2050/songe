@@ -114,3 +114,11 @@ def test_recorded_selection_covers_cited_sources_before_unrelated_replies(store,
     assert preservation.cited_source(selected)
     assert not preservation.cited_source(selected | {"context": [{"role": "assistant", "content": "[[shipment log]]"}]})
     assert not preservation.cited_source(selected | {"teacher_answer": {"content": "(from: another log)"}})
+
+
+def test_old_note_titles_do_not_turn_a_later_unrelated_reply_into_preserved_qa():
+    step = {"context": [{"role": "user", "content": "[[shipment log]] Budget80."},
+                        {"role": "assistant", "content": "80."},
+                        {"role": "user", "content": "Please use that citation format from now on."}],
+            "teacher_answer": {"content": "Understood: (from: shipment log)"}}
+    assert not preservation.cited_source(step)
