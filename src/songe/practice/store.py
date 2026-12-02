@@ -298,7 +298,10 @@ def retire_contextless(store):
 
 def unverified(store):
     """Cached scenes written before single-answer verification started."""
-    return [row for row in practice(store) if not row.get("contrast")
+    from ..reading.store import signals
+
+    users = {signal["id"] for signal in signals(store) if signal.get("source") == "user"}
+    return [row for row in practice(store) if row["signal_id"] in users and not row.get("contrast")
             and not row.get("legacy_unverified") and row.get("verification_policy") != 1]
 
 
@@ -584,7 +587,7 @@ async def write_round(store, reader, todo, lessons, deadline, cloud_state, *, ta
     done = 0
     failed, last = 0, None
     for signal, variants in todo:
-        if verify_errors:
+        if verify_errors and signal.get("source") == "user":
             from .. import notes
 
             typed = (store.get(notes.KEY) or {}).get(signal["id"]) or {}
@@ -605,7 +608,7 @@ async def write_round(store, reader, todo, lessons, deadline, cloud_state, *, ta
             from .feedback import guidance
 
             focus = await asyncio.to_thread(guidance, store, signal, request, await asyncio.to_thread(answered, store, signal))
-        if verify_errors:
+        if verify_errors and signal.get("source") == "user":
             from . import reply_cases
 
             if reply_cases.eligible(request, typed):

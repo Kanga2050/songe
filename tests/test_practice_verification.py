@@ -62,3 +62,14 @@ def test_enabling_verified_practice_invalidates_an_old_frozen_night(config):
     before = training_fingerprint(config)
     config.practice_verify_errors = True
     assert training_fingerprint(config) != before
+
+
+def test_verified_user_practice_keeps_existing_tool_result_learning(store):
+    from songe.practice import store as practice
+    from tests.test_typed_training_admission import add_signal
+
+    add_signal(store, "tool", session="work", source="tool", kind=None)
+    practice.save(store, {"id": "tool#v1", "signal_id": "tool", "variant": 1,
+                          "scene": {"request": "existing tool case"}, "drop": None})
+    assert practice.retire_unverified(store) == 0
+    assert practice.practice(store)[0]["drop"] is None
