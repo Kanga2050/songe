@@ -99,7 +99,12 @@ def test_hindsight_configuration_keeps_its_existing_fingerprint(config):
     from songe.steps import digest
 
     config.learning = "hindsight"
-    previous = digest({key: getattr(config, key) for key in TRAINING_KEYS})
+    settings = {key: getattr(config, key) for key in TRAINING_KEYS}
+    # Neutral options in the training stack predate typed admission and are
+    # deliberately omitted from its existing configuration signature.
+    for key in ("preservation_replay", "retention_weight", "contrast_kl_only"):
+        settings.pop(key)
+    previous = digest(settings)
     assert training_fingerprint(config) == previous
 
 
