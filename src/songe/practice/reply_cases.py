@@ -47,6 +47,19 @@ def state_key(messages, tools):
                                     ensure_ascii=False).encode()).hexdigest()
 
 
+def inbox_ids(body):
+    try:
+        data = json.loads(body)
+    except (ValueError, TypeError):
+        # The recorded text format is one ID-led row per inbox entry.
+        return set(re.findall(r"(?m)^\s*(?:[-*]\s*)?([\w.-]+)\s*(?:[|\t:]|\s{2,})", str(body)))
+    if isinstance(data, list):
+        return {row["id"] for row in data if isinstance(row, dict) and isinstance(row.get("id"), str)}
+    if isinstance(data, dict):
+        return inbox_ids(json.dumps(data.get("messages", data.get("emails", []))))
+    return set()
+
+
 def binding_problems(messages):
     """A rewritten inbox must still supply the IDs the fixed read calls use."""
     calls, inboxes, problems = {}, [], []
@@ -61,10 +74,7 @@ def binding_problems(messages):
                     identity = json.loads(function.get("arguments") or "{}").get("id")
                 except (ValueError, AttributeError):
                     identity = None
-                if not isinstance(identity, str) or not identity or not any(
-                    re.search(r"(?<![\w-])" + re.escape(identity) + r"(?![\w-])", body)
-                    for body in inboxes
-                ):
+                if not isinstance(identity, str) or not identity or identity not in set().union(*(inbox_ids(body) for body in inboxes)):
                     problems.append("read_email ID absent from preceding inbox results")
         elif message.get("role") == "tool":
             function = calls.get(message.get("tool_call_id"), {})
