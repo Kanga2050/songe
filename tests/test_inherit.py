@@ -423,6 +423,17 @@ async def test_a_dream_checks_imported_lessons_even_with_nothing_to_write(config
         checked.append(store.model_key)
         return 0
 
+    # This fixture has signals without reconstructable conversations. Supply
+    # its durable interpretation so this test isolates imported-check scheduling.
+    from songe import notes
+
+    async def prepare(learner, reader):
+        learner.set(notes.KEY, {s["id"]: {"kind": "procedure", "durability": "explicit",
+                    "text": s["lesson"], "scope": "coding work", "evidence": s["text"]}
+                    for s in reading.signals(learner)})
+        return True
+
+    monkeypatch.setattr(notes, "prepare", prepare)
     monkeypatch.setattr(inherit, "check_imported", check_imported)
     scheduler, _ = scheduler_for(config, store, monkeypatch, loaded=["learner"])
     await scheduler.read_sessions(practice=True, force=True, only="learner")
