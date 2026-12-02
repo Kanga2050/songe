@@ -380,6 +380,10 @@ async def changes(row, signal, reader, *, agent=False):
 async def check(row, signal, items, reader, lessons, *, plain=False):
     """The check results of one scene, its drop code (None when kept) and why.
     plain: a plain chat's scene (see the module docstring)."""
+    if signal.get("verify_errors"):
+        # Mark every attempt, including construction failures, so old-cache
+        # retirement cannot grant failed new cases a fresh attempt allowance.
+        row["verification_policy"] = 1
     scene, c = row["scene"], {}
     c["built"] = "error" not in scene and not row.get("problems")
     messages = row.get("messages") or []

@@ -129,8 +129,10 @@ def wanted(store, per_signal, kept=0, most=0):
     with store.connect() as db:
         have, held, offsets = {}, {}, {}
         for signal_id, n, k, offset in db.execute(
-            "SELECT signal_id, SUM(COALESCE(json_extract(payload,'$.legacy_missing_context'),0)=0), SUM(kept),"
-            " MAX(CASE WHEN json_extract(payload,'$.legacy_missing_context') THEN json_extract(payload,'$.variant') ELSE 0 END)"
+            "SELECT signal_id, SUM(COALESCE(json_extract(payload,'$.legacy_missing_context'),0)=0"
+            " AND COALESCE(json_extract(payload,'$.legacy_unverified'),0)=0), SUM(kept),"
+            " MAX(CASE WHEN json_extract(payload,'$.legacy_missing_context') OR json_extract(payload,'$.legacy_unverified')"
+            " THEN json_extract(payload,'$.variant') ELSE 0 END)"
             " FROM practice WHERE model_id=? AND "
             + NOT_CONTRAST + " GROUP BY signal_id",
             (store.model_id,),
@@ -156,7 +158,8 @@ def wants(store, config):
     """Whether a Deep Dream has practice to write: scenes (wanted) or
     contrast scenes (wanted_contrast), as config sets their numbers."""
     return bool(
-        wanted(store, config.practice_per_signal, config.practice_kept, config.practice_written_max)
+        (config.practice_verify_errors and unverified(store))
+        or wanted(store, config.practice_per_signal, config.practice_kept, config.practice_written_max)
         or wanted_contrast(store, config.practice_contrast)
         or legacy_context(store)
     )
@@ -289,6 +292,24 @@ def retire_contextless(store):
         row.setdefault("checks", {})["built"] = False
         row.setdefault("why", {})["missing_context"] = True
         row["drop"] = "built"
+        save(store, row)
+    return len(rows)
+
+
+def unverified(store):
+    """Cached scenes written before single-answer verification started."""
+    return [row for row in practice(store) if not row.get("contrast")
+            and not row.get("legacy_unverified") and row.get("verification_policy") != 1]
+
+
+def retire_unverified(store):
+    """Retain the audit but never train or count an old relative preference."""
+    rows = unverified(store)
+    for row in rows:
+        row["legacy_unverified"] = True
+        row.setdefault("checks", {})["changes"] = False
+        row.setdefault("why", {})["unverified"] = True
+        row["drop"] = "changes"
         save(store, row)
     return len(rows)
 
@@ -527,6 +548,8 @@ async def write(store, reader, per_signal, *, limit=None, kept=0, most=0, contra
 
     deadline = time.monotonic() + seconds if seconds else None
     await asyncio.to_thread(retire_contextless, store)
+    if verify_errors:
+        await asyncio.to_thread(retire_unverified, store)
     await asyncio.to_thread(lesson_state.flush_rewrites, store)
     cloud_state = {"on": await asyncio.to_thread(sfd.enabled, store)}
     lessons = [(s["session"], s["lesson"]) for s in await asyncio.to_thread(signals, store) if s.get("lesson")]

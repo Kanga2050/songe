@@ -534,4 +534,6 @@ def training_fingerprint(config):
         # Older frozen snapshots may include raw feedback that typed
         # interpretation now excludes. Rebuild the pool before resuming.
         settings["practice_admission_version"] = 1
+        if config.practice_verify_errors:
+            settings["practice_verification_version"] = 1
     return digest(settings)
