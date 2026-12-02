@@ -168,7 +168,7 @@ async def walk(reader, scene, note, frame, messages, ws):
     context, contexts, actions = copy.deepcopy(messages), [], []
     for n in range(WALK_STEPS + 1):
         answer = await reader.reply(
-            practice_messages(context, note, tools=True), max_tokens=WALK_TOKENS, think=False, tools=tools
+            (practice_messages(context, note, tools=True) if note else context), max_tokens=WALK_TOKENS, think=False, tools=tools
         )
         actions.append({"content": answer.get("content") or "", "tool_calls": answer.get("tool_calls") or []})
         if is_the_step(answer, intended):

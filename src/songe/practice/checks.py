@@ -290,20 +290,52 @@ async def changes(row, signal, reader, *, agent=False):
     from .prompts import CHANGES
 
     walked = (row.get("walk") or {}).get("actions") if agent else None
-    if walked:
-        # The teacher's answer at the step is the walk's last action, and the
-        # student is asked the same way at the same point (asked again
-        # another way, the teacher went back to looking around: frontier v5,
-        # 58 scenes "not both at the step").
+    verified = signal.get("verify_errors", False)
+    if verified:
+        from . import verification
         from .walk import WALK_TOKENS
 
-        context = at_step(row)
-        plain = await reader.reply(context, max_tokens=WALK_TOKENS, think=False, tools=row.get("tools"))
-        taught = {"content": walked[-1]["content"], "tool_calls": walked[-1]["tool_calls"],
-                  "finished": True, "reasoned": False}
+        context = at_step(row) if agent else row["messages"]
+        tools = row.get("tools") if agent else None
+        if walked and row["walk"].get("incumbent"):
+            plain = walked[-1] | {"finished": True, "reasoned": False}
+        else:
+            plain = await reader.reply(context, max_tokens=WALK_TOKENS if agent else ANSWER_TOKENS,
+                                       think=False, **({"tools": tools} if tools else {}))
+        row["incumbent_answer"] = plain
+        if not plain.get("finished"):
+            error = {"status": "unclear", "why": "Incumbent answer unfinished", "evidence": ""}
+        else:
+            error = await verification.assess(reader, row, signal, acted(plain), context)
+        row["verification"] = error
+        if error.get("status") != "violates" or not error.get("evidence"):
+            return False, {"changes": "no verified error", "verification": error}, plain
+        taught = await teacher_reply(reader, row, context, draft=None if agent else plain["content"],
+                                     max_tokens=WALK_TOKENS if agent else ANSWER_TOKENS,
+                                     think=False, **({"tools": tools} if tools else {}))
+        row["repair_answer"] = taught
+        if not taught.get("finished"):
+            return False, {"changes": "repair unfinished", "verification": error}, taught
+        fixed = await verification.repair(reader, row, signal, error, acted(plain), acted(taught), context)
+        row["repair_check"] = fixed
+        if fixed.get("corrected") is not True or fixed.get("preserved") is not True:
+            return False, {"changes": "repair not corrective or lost content", "repair": fixed}, taught
     else:
-        context = at_step(row) if agent else None
-        plain, taught = await two_answers(row, reader, context, row.get("tools") if agent else None)
+        walked = (row.get("walk") or {}).get("actions") if agent else None
+        if walked:
+            # The teacher's answer at the step is the walk's last action, and the
+            # student is asked the same way at the same point (asked again
+            # another way, the teacher went back to looking around: frontier v5,
+            # 58 scenes "not both at the step").
+            from .walk import WALK_TOKENS
+    
+            context = at_step(row)
+            plain = await reader.reply(context, max_tokens=WALK_TOKENS, think=False, tools=row.get("tools"))
+            taught = {"content": walked[-1]["content"], "tool_calls": walked[-1]["tool_calls"],
+                      "finished": True, "reasoned": False}
+        else:
+            context = at_step(row) if agent else None
+            plain, taught = await two_answers(row, reader, context, row.get("tools") if agent else None)
     before, after = acted(plain), acted(taught)
     why = {"plain": shown(before, 300), "taught": shown(after, 300)}
     if shown(after) == "(nothing)" or whole(before) == whole(after):
@@ -323,9 +355,11 @@ async def changes(row, signal, reader, *, agent=False):
     # became "ensure all explanatory text is complete").
     guide = clip(signal.get("text") or "", 400).strip() or signal["lesson"]
     limit = AGENT_SHOWN if agent else 1500  # a whole file written, not its first lines
-    # An agent's scene ends on a tool result: the user's request opens it.
-    first = next((m for m in row["messages"] if m.get("role") == "user"), row["messages"][-1])
-    request = clip(str((first if agent else row["messages"][-1]).get("content") or ""), 600)
+    # The source and current question are both evidence. Clipping the first
+    # user turn to 600 characters hid the question behind longer excerpts.
+    request = json.dumps(context or row["messages"], ensure_ascii=False)
+    if len(request) > 24000:
+        return False, why | {"changes": "context too long to judge"}, taught
     picks = []
     for swap in (False, True):
         a, b = (after, before) if swap else (before, after)
