@@ -454,7 +454,7 @@ async def scene_row(store, reader, signal, v, request, items, lessons, workdir, 
         try:
             if text is not None:
                 return await write_like(store, reader, signal, v, request, items, lessons, text), None
-            return await write_one(store, reader, signal, v, request, items, lessons, workdir, focus=focus), None
+            return await write_one(store, reader, signal, v, request, items, lessons, workdir, **({"focus": focus} if focus else {})), None
         except Stopped as stop:
             return stop, None
         except Exception as exc:
