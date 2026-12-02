@@ -298,7 +298,7 @@ async def changes(row, signal, reader, *, agent=False):
         context = at_step(row) if agent else row["messages"]
         tools = row.get("tools") if agent else None
         if walked and row["walk"].get("incumbent"):
-            plain = walked[-1] | {"finished": True, "reasoned": False}
+            plain = walked[-1] | {"finished": walked[-1].get("finished", False), "reasoned": walked[-1].get("reasoned", False)}
         else:
             plain = await reader.reply(context, max_tokens=WALK_TOKENS if agent else ANSWER_TOKENS,
                                        think=False, **({"tools": tools} if tools else {}))
