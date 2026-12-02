@@ -108,6 +108,7 @@ def test_recorded_selection_covers_cited_sources_before_unrelated_replies(store,
     monkeypatch.setattr(reading, "signals", lambda *a, **kw: [])
     monkeypatch.setattr(preservation, "sessions", lambda _: {})
     monkeypatch.setattr(preservation, "for_check", lambda _: True)
+    monkeypatch.setattr(preservation, "digest", lambda identity: identity)
     selected, = preservation.recorded(store, limit=1)
     assert selected["source_id"] == steps[-1]["source_id"]
     assert preservation.cited_source(selected)
