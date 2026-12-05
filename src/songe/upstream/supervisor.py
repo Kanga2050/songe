@@ -173,6 +173,12 @@ class LlamaServer:
         self.process, self.watcher = None, None
 
     async def restart(self, version):
+        from .. import local_tuning
+
+        if not local_tuning.heavy_allowed():
+            # Local: a second model server beside the machine's own runs the GPU out (CUDA OOM
+            # on reload); Songe's own server starts only inside the GPU window.
+            raise RuntimeError("Songe's own model server waits for the training window")
         await self.stop()
         from .protection import admit, weight_bytes
 
@@ -295,6 +301,12 @@ class VLLMServer(LlamaServer):
     """Enable local LoRA updates on Songe's own vLLM server."""
 
     async def restart(self, version):
+        from .. import local_tuning
+
+        if not local_tuning.heavy_allowed():
+            # Local: a second model server beside the machine's own runs the GPU out (CUDA OOM
+            # on reload); Songe's own server starts only inside the GPU window.
+            raise RuntimeError("Songe's own model server waits for the training window")
         await self.stop()
         from .protection import admit, weight_bytes
 
