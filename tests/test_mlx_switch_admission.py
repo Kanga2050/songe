@@ -126,7 +126,7 @@ async def test_mlx_start_checks_incoming_weights(tmp_path, monkeypatch):
 def failing_switch(tmp_path, monkeypatch, fail):
     """An owned MLX serving A, whose switch to B fails the way `fail` says."""
     from songe import memory, platform
-    from songe.upstream import protection, reuse, supervisor
+    from songe.upstream import reuse, supervisor
 
     paths = {}
     for name in ("a", "b"):
@@ -175,7 +175,6 @@ def failing_switch(tmp_path, monkeypatch, fail):
     monkeypatch.setattr(memory, "terminate", lambda p: None)
     monkeypatch.setattr(memory, "guard", lambda *a, **kw: None)
     monkeypatch.setattr(memory, "owned_command", lambda args: args)
-    monkeypatch.setattr(protection, "load_seconds", lambda *a: 5)
     monkeypatch.setattr(supervisor, "provision_endpoint", lambda config: None)
     monkeypatch.setattr(supervisor, "owns_endpoint", lambda *a: True)
     monkeypatch.setattr(reuse, "served_base", served_base)
