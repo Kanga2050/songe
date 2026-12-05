@@ -1,3 +1,4 @@
+import os
 import asyncio
 import functools
 import hashlib
@@ -576,7 +577,13 @@ def create_app(config=None, store=None, client=None, scheduler=None):
                     mapped["model"] = scheduler.upstream.request_model(serving)
                 if config.upstream == "mlx":
                     mapped["adapters"] = version.get("adapter") if version else None
-                if request.url.path == "/v1/chat/completions" and learner is not None:
+                if (
+                    request.url.path == "/v1/chat/completions"
+                    and learner is not None
+                    # SONGE_PROMPT_INJECT=0: lessons are still made and published
+                    # (Roamies copies them into its own instructions), not added here.
+                    and os.environ.get("SONGE_PROMPT_INJECT", "1") != "0"
+                ):
                     # Quick Dream: the session's lessons in the system message.
                     # The recorded request stays the agent's own (original).
                     text = await asyncio.to_thread(
