@@ -3162,6 +3162,18 @@ class ModelScheduler(Scheduler):
             logger.warning("review_failed %s", exc)
             return 0
 
+    def reading_server_reachable(self):
+        import socket
+        from urllib.parse import urlparse
+
+        config = self.installation_config
+        url = urlparse(getattr(config, "server_source_url", "") or config.upstream_url)
+        try:
+            socket.create_connection((url.hostname or "127.0.0.1", url.port or 80), timeout=2).close()
+            return True
+        except OSError:
+            return False
+
     async def loaded_identifiers(self):
         """Identifiers of the models loaded on the server right now; None when
         the server cannot list them (then the configured one is assumed)."""
@@ -3265,6 +3277,10 @@ class ModelScheduler(Scheduler):
             if sample.pressure != "normal":
                 return 0
             loaded = await self.loaded_identifiers()
+            if loaded is None and not await asyncio.to_thread(self.reading_server_reachable):
+                # Local: the model server is off (a game, the toggle, a GPU window): reading waits for
+                # it instead of failing every few minutes (187 ConnectErrors 11-29..12-03).
+                return 0
             done = 0
             learner = None
             for row in registry.entries(self.installation_store):

@@ -275,6 +275,25 @@ class Store:
     def __init__(self, root: Path):
         self.root = private_dir(root)
         self.path = root / "experience.sqlite3"
+        try:
+            self._migrate(root)
+        except sqlite3.OperationalError as exc:
+            # Local: the schema check takes a write lock and runs on every Config.for_model. While
+            # an importer or the linking pass writes, its 5 s lock timeout failed scheduler ticks
+            # ("database is locked", 158 times 11-29..12-04). A current schema needs nothing.
+            if "locked" not in str(exc) or self._schema_version() != SCHEMA_VERSION:
+                raise
+        self.load_reviews()
+        self.path.chmod(0o600)
+
+    def _schema_version(self):
+        db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=30)
+        try:
+            return db.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            db.close()
+
+    def _migrate(self, root):
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version > SCHEMA_VERSION:
@@ -407,8 +426,6 @@ class Store:
             from .sleep.recovery import recover_undersized_scoring
 
             recover_undersized_scoring(db, root)
-        self.load_reviews()
-        self.path.chmod(0o600)
 
     @contextmanager
     def connect(self):
