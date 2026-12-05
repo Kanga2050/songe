@@ -29,3 +29,24 @@ CHILD_PREDICTION_CAP = number("SONGE_CHILD_PREDICTION_CAP_GB", 0.0) * GB
 PSI_CRITICAL_FLOOR = number("SONGE_PSI_CRITICAL_FLOOR", 0.0)
 PSI_WARN_FLOOR = number("SONGE_PSI_WARN_FLOOR", 0.0)
 RAM_RESERVE_FRACTION = number("SONGE_RAM_RESERVE_FRACTION", 0.10)
+
+# SONGE_HEAVY_LEASE: a file whose presence allows heavy work (measuring,
+# training, swapping) to start or go on. Unset, heavy work runs whenever the
+# scheduler likes. Set, it waits until the file exists and holds a live pid, and a
+# running worker is interrupted when it goes away. The machine's GPU window
+# scripts write it while the model server is stopped for training: Songe can't
+# see traffic that goes to the model server directly, so its own "quiet" can't
+# tell when the GPU is free (an interrupted night resumed at 08:19 beside the
+# served model and crashed its reload, 2026-12-04).
+HEAVY_LEASE = os.environ.get("SONGE_HEAVY_LEASE", "")
+
+
+def heavy_allowed():
+    if not HEAVY_LEASE:
+        return True
+    try:
+        pid = int(open(HEAVY_LEASE, encoding="utf-8").read().split()[0])
+        os.kill(pid, 0)
+        return True
+    except (OSError, ValueError, IndexError):
+        return False

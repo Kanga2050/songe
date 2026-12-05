@@ -12,6 +12,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
+from . import local_tuning
 from . import NAME
 from .config import training_fingerprint
 from .memory import (
@@ -3715,6 +3716,8 @@ class ModelScheduler(Scheduler):
                 row = registry.find(self.installation_store, self.active_model)
                 if row and not row["enabled"]:
                     self.interrupt("learning off")
+            if self.process.returncode is None and not local_tuning.heavy_allowed():
+                self.interrupt("training window closed")
             if self.process.returncode is not None:
                 async with self.lock:
                     # While this tick waited for the lock, wake() or cancel()
@@ -3841,6 +3844,11 @@ class ModelScheduler(Scheduler):
             # its note. Another model starts only as it would unpressed.
             requested = False
             deep = self.deep_quiet() >= self.installation_config.deep_quiet_seconds
+        if model is not None and not local_tuning.heavy_allowed():
+            # Local: heavy work only inside the machine's GPU window (local_tuning.HEAVY_LEASE).
+            self.reason = "Waiting for its training window"
+            self.active_model = None
+            return
         if model is not None and not deep and not under_way:
             # A new Deep Dream starts only in a long quiet period, or when
             # asked; one under way resumes in any pause.

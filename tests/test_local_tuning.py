@@ -17,3 +17,17 @@ def test_defaults_are_upstream(monkeypatch):
     assert local_tuning.number("SONGE_UNSET_FOR_TEST", 0.1) == 0.1
     monkeypatch.setenv("SONGE_X", "nope")
     assert local_tuning.number("SONGE_X", 2.0) == 2.0
+
+
+def test_heavy_lease_needs_a_live_pid(monkeypatch, tmp_path):
+    import os
+
+    lease = tmp_path / "lease"
+    monkeypatch.setattr(local_tuning, "HEAVY_LEASE", "")
+    assert local_tuning.heavy_allowed()
+    monkeypatch.setattr(local_tuning, "HEAVY_LEASE", str(lease))
+    assert not local_tuning.heavy_allowed()
+    lease.write_text(f"{os.getpid()}\n")
+    assert local_tuning.heavy_allowed()
+    lease.write_text("999999999\n")
+    assert not local_tuning.heavy_allowed()
