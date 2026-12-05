@@ -74,7 +74,8 @@ async def test_mlx_switch_admission_uses_memory_after_owned_exit(
         if available_after_close < 2000:
             with pytest.raises(MemoryPressure):
                 await upstream.load(incoming)
-            assert upstream.version["identifier"] == "old"
+            # The old child is gone, so nothing claims to be loaded.
+            assert upstream.version is None and upstream.process is None
             assert not any(isinstance(e, tuple) and e[0] == "spawn" for e in events)
         else:
             await upstream.load(incoming)
@@ -118,5 +119,94 @@ async def test_mlx_start_checks_incoming_weights(tmp_path, monkeypatch):
     try:
         await upstream.start(str(incoming))
         assert checked == [2000]
+    finally:
+        await upstream.close()
+
+
+def failing_switch(tmp_path, monkeypatch, fail):
+    """An owned MLX serving A, whose switch to B fails the way `fail` says."""
+    from songe import memory, platform
+    from songe.upstream import protection, reuse, supervisor
+
+    paths = {}
+    for name in ("a", "b"):
+        paths[name] = tmp_path / f"{name}.safetensors"
+        paths[name].write_bytes(b"0" * 1000)
+    config = Config(
+        model=str(paths["a"]), upstream="mlx", upstream_url="http://127.0.0.1:1235/v1"
+    )
+    upstream = MLX(config, tmp_path)
+    spawned, warmed = [], []
+
+    class Process:
+        def __init__(self, model):
+            self.model = model
+            self.returncode = None
+
+        async def wait(self):
+            self.returncode = 0
+
+    async def spawn(*args, **kwargs):
+        model = args[args.index("--model") + 1]
+        spawned.append(model)
+        if fail == "start" and model == str(paths["b"]):
+            raise OSError("cannot launch")
+        process = Process(model)
+        if fail == "exit" and model == str(paths["b"]):
+            process.returncode = 1
+        return process
+
+    async def post(self, url, **kwargs):
+        model = kwargs["json"]["model"]
+        warmed.append(model)
+        status = 500 if fail == "error" and model == str(paths["b"]) else 200
+        return httpx.Response(status, json={}, request=httpx.Request("POST", url))
+
+    async def served_base(*args, **kwargs):
+        return None
+
+    async def supervise():
+        pass
+
+    probe = SimpleNamespace(
+        name="test", memory=lambda: Memory(100000, 90000), accelerators=lambda: []
+    )
+    monkeypatch.setattr(platform, "current", lambda: probe)
+    monkeypatch.setattr(memory, "terminate", lambda p: None)
+    monkeypatch.setattr(memory, "guard", lambda *a, **kw: None)
+    monkeypatch.setattr(memory, "owned_command", lambda args: args)
+    monkeypatch.setattr(protection, "load_seconds", lambda *a: 5)
+    monkeypatch.setattr(supervisor, "provision_endpoint", lambda config: None)
+    monkeypatch.setattr(supervisor, "owns_endpoint", lambda *a: True)
+    monkeypatch.setattr(reuse, "served_base", served_base)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    monkeypatch.setattr(upstream, "supervise", supervise)
+    a = {"identifier": "a", "artifact": str(paths["a"])}
+    b = {"identifier": "b", "artifact": str(paths["b"])}
+    return upstream, a, b, spawned, warmed
+
+
+@pytest.mark.parametrize("fail", ["exit", "error", "start"])
+async def test_mlx_restores_previous_version_after_failed_switch(
+    tmp_path, monkeypatch, fail
+):
+    # swap.install restores the serving version with upstream.load(current)
+    # when a candidate fails to load; that must start A again, not trip over
+    # B's dead (or never started) child, nor keep a live B claiming to be A.
+    upstream, a, b, spawned, warmed = failing_switch(tmp_path, monkeypatch, fail)
+    try:
+        await upstream.load(a)
+        with pytest.raises((RuntimeError, OSError, httpx.HTTPStatusError)):
+            await upstream.load(b)
+        assert upstream.process is None and upstream.version is None
+        assert upstream.watchdog is None
+
+        await upstream.load(a)
+        assert spawned[-1] == a["artifact"] and warmed[-1] == a["artifact"]
+        assert upstream.version == a
+        assert upstream.process.model == a["artifact"]
+        assert upstream.process.returncode is None
+        assert upstream.watchdog is not None
     finally:
         await upstream.close()
