@@ -239,19 +239,19 @@ class ShardRows(nn.Module):
             self.parts.append(np.memmap(file, dtype=np.int16, mode="r", offset=8 + n + begin, shape=(rows, dim)))
             starts.append(total)
             total += rows
-        self.starts = torch.tensor(starts)
+        # numpy, not torch: from_pretrained builds modules under a default-device context, which moved a torch tensor
+        self.starts = np.asarray(starts, dtype=np.int64)
         self.num_embeddings, self.embedding_dim = total, dim
         self.register_buffer("weight", torch.empty(0), persistent=False)  # the caller reads weight.device: CPU
 
     def forward(self, ids):
-        flat = ids.reshape(-1).cpu()
-        part = torch.bucketize(flat, self.starts, right=True) - 1
-        rows = torch.empty(flat.numel(), self.embedding_dim, dtype=torch.int16)
-        for p in part.unique().tolist():
+        flat = ids.reshape(-1).detach().cpu().numpy().astype(np.int64)
+        part = np.searchsorted(self.starts, flat, side="right") - 1
+        rows = np.empty((flat.size, self.embedding_dim), dtype=np.int16)
+        for p in np.unique(part):
             chosen = part == p
-            index = (flat[chosen] - self.starts[p]).numpy()
-            rows[chosen] = torch.from_numpy(np.asarray(self.parts[p][index]))
-        return rows.view(torch.bfloat16).view(*ids.shape, self.embedding_dim)
+            rows[chosen] = self.parts[p][flat[chosen] - self.starts[p]]
+        return torch.from_numpy(rows).view(torch.bfloat16).view(*ids.shape, self.embedding_dim)
 
 
 def _mapped_ngram(m, cls_name, path):
