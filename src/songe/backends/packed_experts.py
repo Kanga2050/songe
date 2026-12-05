@@ -30,7 +30,7 @@ MODEL_TYPES = {"inkling2_loop"}
 REPACKED_TYPES = {"qwen4_exp", "qwen4_exp_text"}
 # Local: Qwen MoE checkpoints trained with int8 experts streamed from disk on a
 # 16 GB GPU (backends/qwen_moe_int8.py, which imports torch: only loaded to load).
-INT8_TYPES = {"qwen3_5_moe"}
+INT8_TYPES = {"qwen3_5_moe", "qwen4_moe"}
 # Experts packed per batch while loading (bounds the accelerator memory used).
 PACK_CHUNK = 16
 

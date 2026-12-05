@@ -1,4 +1,5 @@
-"""Qwen3.5/3.6 MoE (model_type qwen3_5_moe, e.g. Qwen3.6-35B-A3B) with 8-bit experts, for LoRA training on a 16 GB GPU.
+"""Qwen MoE (qwen3_5_moe: Qwen3.6-35B-A3B; qwen4_moe: Qwen4-35B-A3B) with 8-bit experts, for LoRA training on a 16 GB GPU.
+Qwen4's 20B-value n-gram table stays in the checkpoint files, memory-mapped (ShardRows).
 
 Local addition to Songe (installed as songe/backends/qwen_moe_int8.py, hooked into packed_experts.supports/load;
 source, tests and installer in ~/dev/local-ai/moe-train). The same idea as Songe's Inkling-2 packed experts:
@@ -207,26 +208,101 @@ def _pinned(t):
     return t.clone()
 
 
+# Per family: transformers' modeling module, its experts class, and its n-gram embedding class (Qwen4 only).
+FAMILIES = {
+    "qwen3_5_moe": ("transformers.models.qwen3_5_moe.modeling_qwen3_5_moe", "Qwen3_5MoeExperts", None),
+    "qwen4_moe": ("transformers.models.qwen4_moe.modeling_qwen4_moe", "Qwen4MoeTextExperts", "Qwen4MoeTextNGramEmbedding"),
+}
+
+
+class ShardRows(nn.Module):
+    """Qwen4's n-gram table (~20B bf16 values, 40 GB, in 128 checkpoint shards) read in place: each shard is
+    memory-mapped from its safetensors file and only the looked-up rows are read (the page cache keeps the hot ones).
+    Frozen: LoRA never trains it. Stands in for the nn.Embedding the model would allocate."""
+
+    def __init__(self, path, prefix):
+        super().__init__()
+        import re
+        import struct
+
+        wm = _weight_map(path)
+        keys = sorted((k for k in wm if k.startswith(prefix + ".shard_")), key=lambda k: int(re.search(r"shard_(\d+)", k)[1]))
+        self.parts, starts, total = [], [], 0
+        for key in keys:
+            file = os.path.join(path, wm[key])
+            with open(file, "rb") as f:
+                n = struct.unpack("<Q", f.read(8))[0]
+                info = json.loads(f.read(n))[key]
+            assert info["dtype"] == "BF16", info["dtype"]
+            begin, end = info["data_offsets"]
+            rows, dim = info["shape"]
+            self.parts.append(np.memmap(file, dtype=np.int16, mode="r", offset=8 + n + begin, shape=(rows, dim)))
+            starts.append(total)
+            total += rows
+        self.starts = torch.tensor(starts)
+        self.num_embeddings, self.embedding_dim = total, dim
+        self.register_buffer("weight", torch.empty(0), persistent=False)  # the caller reads weight.device: CPU
+
+    def forward(self, ids):
+        flat = ids.reshape(-1).cpu()
+        part = torch.bucketize(flat, self.starts, right=True) - 1
+        rows = torch.empty(flat.numel(), self.embedding_dim, dtype=torch.int16)
+        for p in part.unique().tolist():
+            chosen = part == p
+            index = (flat[chosen] - self.starts[p]).numpy()
+            rows[chosen] = torch.from_numpy(np.asarray(self.parts[p][index]))
+        return rows.view(torch.bfloat16).view(*ids.shape, self.embedding_dim)
+
+
+def _mapped_ngram(m, cls_name, path):
+    base = getattr(m, cls_name)
+    wm = _weight_map(path)
+    prefixes = sorted({k.split(".shard_")[0] for k in wm if ".ngram_embedding.shard_" in k and not k.startswith("mtp.")})
+
+    class MappedNGramEmbedding(base):
+        def __init__(self, *args, **kwargs):
+            with torch.device("meta"):  # never allocated: the table is ~20B values
+                super().__init__(*args, **kwargs)
+            layer = f".layers.{self.layer_idx}."
+            prefix = next((p for p in prefixes if layer in p), prefixes[0])
+            self.ngram_embedding = ShardRows(path, prefix)
+
+    return MappedNGramEmbedding
+
+
 def load(path, device, dtype, experts_on_host=None, log=print):
     """The checkpoint's model, its experts as Int8Experts from the int8 cache (made first if missing)."""
+    import importlib
+
     import transformers.conversion_mapping as cm
     from transformers import AutoModelForImageTextToText
-    from transformers.models.qwen3_5_moe import modeling_qwen3_5_moe as m
 
+    family = json.load(open(os.path.join(path, "config.json")))["model_type"]
+    module, experts_cls, ngram_cls = FAMILIES[family]
+    m = importlib.import_module(module)
     out = ensure_cache(path, device if device.type == "cuda" else None, log=log)
-    # transformers would load (and fuse/convert) the expert tensors itself: not for this family.
+    # transformers would load (and fuse/convert) the expert tensors and concatenate the n-gram shards itself: not here.
     if cm._checkpoint_conversion_mapping_cache is None:
         cm._checkpoint_conversion_mapping_cache = cm._build_checkpoint_conversion_mapping()
     cache = cm._checkpoint_conversion_mapping_cache
-    for key in [k for k in cache if k.startswith("qwen3_5_moe")]:
-        cache[key] = [t for t in cache[key] if not any("experts" in str(p) for p in getattr(t, "target_patterns", None) or [])]
-    original, m.Qwen3_5MoeExperts = m.Qwen3_5MoeExperts, Int8Experts
+    for key in [k for k in cache if k.startswith(family)]:
+        cache[key] = [
+            t for t in cache[key]
+            if not any(w in str(p) for p in getattr(t, "target_patterns", None) or [] for w in ("experts", "ngram_embedding"))
+        ]
+    swaps = {experts_cls: Int8Experts}
+    if ngram_cls:
+        swaps[ngram_cls] = _mapped_ngram(m, ngram_cls, path)
+    originals = {name: getattr(m, name) for name in swaps}
+    for name, cls in swaps.items():
+        setattr(m, name, cls)
     try:
         model = AutoModelForImageTextToText.from_pretrained(
             path, dtype=dtype, device_map={"": device}, local_files_only=True, trust_remote_code=False
         )
     finally:
-        m.Qwen3_5MoeExperts = original
+        for name, cls in originals.items():
+            setattr(m, name, cls)
     # Text-only experience: the vision tower only takes GPU memory.
     inner = getattr(model, "model", None)
     if inner is not None and getattr(inner, "visual", None) is not None:
