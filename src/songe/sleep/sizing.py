@@ -5,7 +5,7 @@ import math
 from dataclasses import asdict
 
 # Always leave this share of RAM free (product decision: 10-15%).
-RAM_RESERVE_FRACTION = 0.10
+from ..local_tuning import RAM_RESERVE_FRACTION  # noqa: E402  (upstream 0.10)
 
 
 class PressureHistory:

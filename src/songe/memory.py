@@ -10,6 +10,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field, replace
+from . import local_tuning
 from functools import lru_cache
 
 from .platform import Accel, Memory, current
@@ -811,6 +812,7 @@ def guard(
                 swapped is not None
                 and initial_swap is not None
                 and swapped > initial_swap
+                and swapped - initial_swap >= max(local_tuning.SWAP_GROWTH_MIN, local_tuning.SWAP_GROWTH_FRACTION * (rss or 0))
             ):
                 paging["process_swap"] = {
                     "growth_bytes": swapped - initial_swap,
@@ -834,7 +836,10 @@ def guard(
                     if before is not None and after is not None
                     else 0
                 )
-                material = own_growth * policy.paging_growth_fraction
+                material = max(
+                    local_tuning.SWAP_GROWTH_MIN,
+                    own_growth * (local_tuning.SWAP_GROWTH_FRACTION or policy.paging_growth_fraction),
+                )
                 if (
                     own_growth > 0
                     and delta > allowance
@@ -1066,6 +1071,8 @@ def guarded_run(
         if hasattr(platform, "process_bytes")
         else 0
     )
+    if local_tuning.CHILD_PREDICTION_CAP and interpreter_bytes:
+        interpreter_bytes = min(interpreter_bytes, local_tuning.CHILD_PREDICTION_CAP)
     memory = capture_baseline(
         platform,
         policy=policy,

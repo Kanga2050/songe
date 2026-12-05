@@ -1,0 +1,19 @@
+from songe import local_tuning
+from songe.platform.linux import pressure
+
+GB = 2**30
+
+
+def test_psi_floors_keep_streaming_stalls_out_of_critical(monkeypatch):
+    monkeypatch.setattr(local_tuning, "PSI_CRITICAL_FLOOR", 60.0)
+    monkeypatch.setattr(local_tuning, "PSI_WARN_FLOOR", 10.0)
+    # 31% stall while int8 experts stream from disk, 8 of 32 GB free, median 2%.
+    assert pressure(8 * GB, 32 * GB, 31.0, 2.0) == "warn"
+    assert pressure(8 * GB, 32 * GB, 3.0, 1.0) == "normal"
+    assert pressure(8 * GB, 32 * GB, 70.0, 2.0) == "critical"
+
+
+def test_defaults_are_upstream(monkeypatch):
+    assert local_tuning.number("SONGE_UNSET_FOR_TEST", 0.1) == 0.1
+    monkeypatch.setenv("SONGE_X", "nope")
+    assert local_tuning.number("SONGE_X", 2.0) == 2.0

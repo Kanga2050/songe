@@ -8,6 +8,7 @@ from pathlib import Path
 from statistics import median
 
 from .. import NAME
+from .. import local_tuning
 from . import Accel, Memory, Power
 from .common import ChildHandle, discrete_accelerators, read
 
@@ -41,13 +42,14 @@ def pressure(
     floor = critical_psi * (
         critical_ratio if available > total - available else 1
     )
+    floor = max(floor, local_tuning.PSI_CRITICAL_FLOOR)
     if psi >= floor and (baseline <= 0 or psi >= baseline * critical_ratio):
         return "critical"
-    if baseline > 0 and psi >= baseline * warn_ratio:
+    if baseline > 0 and psi >= max(baseline * warn_ratio, local_tuning.PSI_WARN_FLOOR):
         return "warn"
     # PSI measures actual time stalled for memory, including at process start.
     # Do not normalize existing stalls into a healthy allocation baseline.
-    if psi > 0:
+    if psi > 0 and psi >= local_tuning.PSI_WARN_FLOOR:
         return "warn"
     return "normal"
 
