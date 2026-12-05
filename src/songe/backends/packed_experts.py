@@ -28,12 +28,17 @@ E2M1 = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3
 MODEL_TYPES = {"inkling2_loop"}
 # Experts re-packed to 4 bits at load, whatever they ship in.
 REPACKED_TYPES = {"qwen4_exp", "qwen4_exp_text"}
+# Local: Qwen MoE checkpoints trained with int8 experts streamed from disk on a
+# 16 GB GPU (backends/qwen_moe_int8.py, which imports torch: only loaded to load).
+INT8_TYPES = {"qwen3_5_moe"}
 # Experts packed per batch while loading (bounds the accelerator memory used).
 PACK_CHUNK = 16
 
 
 def supports(model_config):
     """True for checkpoints whose experts this module keeps packed."""
+    if getattr(model_config, "model_type", None) in INT8_TYPES:
+        return True
     if model_config.model_type in REPACKED_TYPES:
         return True
     quant = getattr(model_config, "quantization_config", None) or {}
@@ -260,6 +265,12 @@ def _drop_conversions(family, words):
 def load(path, device, dtype, experts_on_host=False):
     """The checkpoint's model with PackedExperts filled from its safetensors."""
     config = json.loads(open(os.path.join(path, "config.json"), encoding="utf-8").read())
+    if config.get("model_type") in INT8_TYPES:
+        import logging
+
+        from . import qwen_moe_int8
+
+        return qwen_moe_int8.load(path, device, dtype, experts_on_host, log=logging.getLogger("songe").info)
     if config.get("model_type") in REPACKED_TYPES:
         return _load_repacked(path, device, dtype, experts_on_host)
     from safetensors import safe_open
@@ -580,7 +591,9 @@ REPACKED_LORA_TARGETS = (
 
 
 def lora_targets(model_config):
-    return REPACKED_LORA_TARGETS if model_config.model_type in REPACKED_TYPES else LORA_TARGETS
+    if model_config.model_type in REPACKED_TYPES | INT8_TYPES:
+        return REPACKED_LORA_TARGETS
+    return LORA_TARGETS
 
 
 # LoRA goes where vLLM can serve it on Inkling-2: the attention projections
