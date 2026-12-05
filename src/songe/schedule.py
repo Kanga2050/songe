@@ -1965,7 +1965,7 @@ class ModelScheduler(Scheduler):
         what, or what is missing."""
         from .wording import dream_message, quick_message
 
-        blocked = self.dream_blocked(model)
+        blocked = self.dream_blocked(model, kind)
         if blocked:
             return {"started": False, "message": dream_message(blocked=blocked)}
         if kind == "deep":
@@ -2377,7 +2377,7 @@ class ModelScheduler(Scheduler):
             self.press_loads.pop(model, None)
             return
 
-    def dream_blocked(self, model):
+    def dream_blocked(self, model, kind="deep"):
         """Why Dream can do nothing for this model right now, or None."""
         from .models.library import model_name
         from .models.registry import summaries
@@ -2391,7 +2391,9 @@ class ModelScheduler(Scheduler):
             return "learning is paused"
         if not row["enabled"]:
             return "learning is off for this model"
-        if row["support"] == "unsupported":
+        # Local patch: a Quick Dream only reads sessions into prompt lessons (no training), so a model whose training is
+        # unsupported (a GGUF base, or too big for this GPU) still gets them on demand, as it already does when idle.
+        if row["support"] == "unsupported" and kind != "quick":
             return "this model is not supported yet"
         if self.process:
             if self.active_model == model:
