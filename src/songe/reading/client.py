@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import re
+import sqlite3
 import time
 
 import httpx
@@ -498,8 +499,15 @@ def cache_get(store, key):
 
 
 def cache_put(store, key, name, answer):
-    with store.connect() as db:
-        db.execute(
-            "INSERT OR REPLACE INTO reading_cache VALUES (?,?,?,?)",
-            (key, name, json.dumps(answer, ensure_ascii=False), time.time()),
-        )
+    # Only a cache: a store locked by another writer skips it (2026-12-05: 252 reads, each up to 47 minutes of
+    # model calls, were lost to "database is locked" here).
+    try:
+        with store.connect() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO reading_cache VALUES (?,?,?,?)",
+                (key, name, json.dumps(answer, ensure_ascii=False), time.time()),
+            )
+    except sqlite3.OperationalError as error:
+        if "locked" not in str(error):
+            raise
+        logger.warning("reading_cache_skipped %s", error)

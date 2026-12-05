@@ -45,3 +45,18 @@ def test_local_llama_tools(tmp_path, monkeypatch):
     chain = tools.fetch(SimpleNamespace(name="linux", data_dir=lambda: "/nonexistent"))
     assert chain.convert_lora == tmp_path / "src/convert_lora_to_gguf.py"
     assert chain.source == tmp_path / "src"
+
+
+def test_reading_cache_put_skips_locked_store():
+    import sqlite3
+    from contextlib import contextmanager
+
+    from songe.reading.client import cache_put
+
+    class Locked:
+        @contextmanager
+        def connect(self):
+            raise sqlite3.OperationalError("database is locked")
+            yield
+
+    cache_put(Locked(), "k", "n", {"a": 1})  # no exception
