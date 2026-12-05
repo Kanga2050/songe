@@ -60,3 +60,21 @@ def test_reading_cache_put_skips_locked_store():
             yield
 
     cache_put(Locked(), "k", "n", {"a": 1})  # no exception
+
+
+def test_reading_save_waits_out_a_locked_store(monkeypatch):
+    import sqlite3
+
+    from songe.reading import store as rs
+
+    calls = []
+
+    def save(*args):
+        calls.append(args)
+        if len(calls) < 3:
+            raise sqlite3.OperationalError("database is locked")
+        return "ok"
+
+    monkeypatch.setattr(rs, "save", save)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert rs._saved_when_unlocked(1, 2) == "ok" and len(calls) == 3

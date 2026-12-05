@@ -211,6 +211,22 @@ def project_of(rows):
     return None
 
 
+
+def _saved_when_unlocked(*args, wait=900):
+    """save(), waiting out another writer: the experience refresh child holds the store for minutes after a restart,
+    and SQLite's 5 s timeout threw away each read it had just paid for (2026-12-05 01:25-01:35, every read)."""
+    import sqlite3
+    import time
+
+    until = time.monotonic() + wait
+    while True:
+        try:
+            return save(*args)
+        except sqlite3.OperationalError as error:
+            if "locked" not in str(error) or time.monotonic() > until:
+                raise
+            time.sleep(5)
+
 def save(store, session, revision, found, items, project=None):
     """Replace this learner's signals for one session. A signal retired before
     (a newer preference replaced it) stays retired. project: the folder the
@@ -530,7 +546,7 @@ async def read(store, reader, *, limit=None, on_session=None, newest=False, seco
             store_failed = getattr(reader, "failed_sessions", [])
             reader.failed_sessions = [*store_failed, session]
             continue
-        await asyncio.to_thread(save, store, session, max(ids), found, items, project_of(rows))
+        await asyncio.to_thread(_saved_when_unlocked, store, session, max(ids), found, items, project_of(rows))
         done += 1
         if on_session:
             on_session(session, found)
