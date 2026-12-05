@@ -31,3 +31,17 @@ def test_heavy_lease_needs_a_live_pid(monkeypatch, tmp_path):
     assert local_tuning.heavy_allowed()
     lease.write_text("999999999\n")
     assert not local_tuning.heavy_allowed()
+
+
+def test_local_llama_tools(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from songe.artifacts import tools
+
+    for f in ("src/convert_hf_to_gguf.py", "src/convert_lora_to_gguf.py", "llama-quantize"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("")
+    monkeypatch.setenv("SONGE_LLAMA_TOOLS", str(tmp_path))
+    chain = tools.fetch(SimpleNamespace(name="linux", data_dir=lambda: "/nonexistent"))
+    assert chain.convert_lora == tmp_path / "src/convert_lora_to_gguf.py"
+    assert chain.source == tmp_path / "src"

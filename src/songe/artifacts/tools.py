@@ -210,6 +210,11 @@ def extract(archive, root):
 
 
 def fetch(platform, *, machine=None, transport=None, manifest=None):
+    # A local llama.cpp toolchain (converters' source tree + llama-quantize) instead of the pinned release: for a
+    # model family newer than the pin (2026-12-04: Qwen4 needs b13002's converter; b12247 has none).
+    local = os.environ.get("SONGE_LLAMA_TOOLS")
+    if local and manifest is None:
+        return _tools(Path(local).expanduser(), "windows" if platform.name == "win32" else platform.name)
     machine = (machine or host_platform.machine()).lower()
     machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(machine, machine)
     name = {"win32": "windows"}.get(platform.name, platform.name)
